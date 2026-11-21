@@ -1810,20 +1810,21 @@ async function savePrayer(payload, id = "") {
   const title = String(payload.title || "").trim();
   const details = String(payload.details || "");
   const categoryName = String(payload.category_name || "General").trim();
+  const hasSharedEmail = Object.prototype.hasOwnProperty.call(payload, "shared_with_email");
   const sharedEmail = String(payload.shared_with_email || "").trim().toLowerCase();
   if (!title || title.length > 160) throw new Error("Enter a prayer title between 1 and 160 characters.");
   if (details.length > 8000) throw new Error("Prayer notes must be 8,000 characters or fewer.");
   if (!categoryName || categoryName.length > 60) throw new Error("Choose a valid prayer category.");
-  if (sharedEmail && !EMAIL_PATTERN.test(sharedEmail)) throw new Error("Enter a valid spouse email address.");
+  if (hasSharedEmail && sharedEmail && !EMAIL_PATTERN.test(sharedEmail)) throw new Error("Enter a valid spouse email address.");
   const values = {
     title,
     details,
     category_name: categoryName,
     scripture_ref: validateScriptureReference(payload.scripture_ref),
-    shared_with_email: sharedEmail || null,
     shared_with_user_ids: [],
     is_pinned: Boolean(payload.is_pinned),
   };
+  if (hasSharedEmail || !id) values.shared_with_email = sharedEmail || null;
   let query;
   if (id) {
     if (!UUID_PATTERN.test(id)) throw new Error("Invalid prayer.");

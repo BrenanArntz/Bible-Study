@@ -3210,16 +3210,13 @@ async function loadPrayers() {
 
 function resetPrayerForm() {
   elements.prayerForm.reset();
-  delete elements.prayerForm.dataset.prayerOwnerUserId;
-  elements.prayerShareUsers.replaceChildren();
-  elements.prayerShareUsersHelp.textContent = "Sign in to load registered accounts.";
   elements.prayerEditId.value = "";
   delete elements.prayerForm.dataset.prayerOwnerUserId;
   elements.prayerFormTitle.textContent = "Add a prayer";
   elements.prayerSaveButton.textContent = "Save prayer";
   elements.prayerNewCategoryField.hidden = true;
   elements.prayerNewCategory.required = false;
-  elements.prayerSharedEmail.disabled = false;
+  if (elements.prayerSharedEmail) elements.prayerSharedEmail.disabled = false;
   elements.prayerFormMessage.textContent = "";
   elements.prayerAddToggle.setAttribute("aria-expanded", "false");
   elements.prayerFormPanel.hidden = true;
@@ -3242,8 +3239,10 @@ function editPrayer(prayer) {
   }
   elements.prayerCategory.value = prayer.category_name || "General";
   elements.prayerScriptureRef.value = prayer.scripture_ref || "";
-  elements.prayerSharedEmail.value = prayer.shared_with_email || "";
-  elements.prayerSharedEmail.disabled = prayer.user_id !== state.userId;
+  if (elements.prayerSharedEmail) {
+    elements.prayerSharedEmail.value = prayer.shared_with_email || "";
+    elements.prayerSharedEmail.disabled = prayer.user_id !== state.userId;
+  }
   elements.prayerPin.checked = Boolean(prayer.is_pinned);
   renderPrayerShareOptions(prayer.shared_with_user_ids || [], prayer.user_id === state.userId);
   elements.prayerTitle.focus();
@@ -3254,6 +3253,18 @@ async function submitPrayerForm(event) {
   elements.prayerSaveButton.disabled = true;
   elements.prayerFormMessage.textContent = "Saving prayer…";
   try {
+    const requiredControls = [
+      ["prayer title", elements.prayerTitle],
+      ["request notes", elements.prayerDetails],
+      ["prayer category", elements.prayerCategory],
+      ["new category", elements.prayerNewCategory],
+      ["Scripture reference", elements.prayerScriptureRef],
+      ["prayer ID", elements.prayerEditId],
+      ["sharing accounts", elements.prayerShareUsers],
+      ["pin option", elements.prayerPin],
+    ];
+    const missingControl = requiredControls.find(([, control]) => !control);
+    if (missingControl) throw new Error(`Prayer form is missing its ${missingControl[0]} field. Reload the page and try again.`);
     if (elements.prayerScriptureRef.value.trim() && !findBibleReference(elements.prayerScriptureRef.value.trim())) {
       throw new Error("Enter a valid Bible reference, such as Philippians 4:6-7.");
     }
@@ -3277,7 +3288,7 @@ async function submitPrayerForm(event) {
         scripture_ref: elements.prayerScriptureRef.value,
         shared_with_user_ids: [...elements.prayerShareUsers.querySelectorAll("input:checked")]
           .map((checkbox) => checkbox.value),
-        shared_with_email: elements.prayerSharedEmail.value,
+        ...(elements.prayerSharedEmail ? { shared_with_email: elements.prayerSharedEmail.value } : {}),
         is_pinned: elements.prayerPin.checked,
       }),
     });
@@ -4296,9 +4307,12 @@ function clearSignedOutState() {
   elements.prayerAddToggle.setAttribute("aria-expanded", "false");
   elements.prayerCategoriesToggle.setAttribute("aria-expanded", "false");
   elements.prayerForm.reset();
+  delete elements.prayerForm.dataset.prayerOwnerUserId;
+  elements.prayerShareUsers.replaceChildren();
+  elements.prayerShareUsersHelp.textContent = "Sign in to load registered accounts.";
   elements.prayerNewCategoryField.hidden = true;
   elements.prayerNewCategory.required = false;
-  elements.prayerSharedEmail.disabled = false;
+  if (elements.prayerSharedEmail) elements.prayerSharedEmail.disabled = false;
   elements.prayerFormMessage.textContent = "";
   elements.prayerAnsweredForm.reset();
   if (elements.prayerAnsweredDialog.open) elements.prayerAnsweredDialog.close();
