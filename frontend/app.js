@@ -2088,7 +2088,7 @@ function appendBookReadingItem(list, plan, reading, date, overdue = false) {
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.checked = reading.completed;
-  checkbox.disabled = reading.skipped || plan.status === "paused";
+  checkbox.disabled = !canManageBookPlan(plan) || reading.skipped || plan.status === "paused";
   checkbox.id = `book-reading-${reading.item_id}`;
   checkbox.addEventListener("change", () => toggleBookReadingCompletion(reading.item_id, getSelectedScheduleDate()));
   const label = document.createElement("label");
@@ -2150,6 +2150,7 @@ function renderBookReadingPlans(plans, date, overdueReadings = [], completedPlan
     elements.bookPlanOverdueList,
     {
       id: reading.plan_id,
+      user_id: reading.user_id,
       title: reading.title,
       collaborator_email: reading.collaborator_email,
       collaborator_profile_ids: reading.collaborator_profile_ids,
@@ -2167,6 +2168,7 @@ function renderBookPlanSettings(plans) {
   elements.bookPlansEmpty.hidden = plans.length > 0;
   elements.bookPlansEmpty.textContent = "No active or paused book reading plans. Create one here, or view archived plans in the archive below on the Today tab.";
   plans.forEach((plan) => {
+    const canManage = canManageBookPlan(plan);
     const row = document.createElement("li");
     row.className = "book-plan-item";
     const details = document.createElement("div");
@@ -2185,6 +2187,12 @@ function renderBookPlanSettings(plans) {
     status.className = `plan-badge ${plan.status === "paused" || plan.status === "archived" ? "cancelled" : "completed"}`;
     status.textContent = plan.status === "paused" ? "Paused" : plan.status === "completed" ? "Completed" : "Active";
     details.append(status);
+    if (!canManage) {
+      const readOnly = document.createElement("span");
+      readOnly.className = "book-plan-progress muted";
+      readOnly.textContent = "View only for this account";
+      details.append(readOnly);
+    }
 
     const collaboratorNames = (plan.collaborator_profile_ids || [])
       .map((profileId) => state.readingPlanProfiles.find((profile) => profile.id === profileId)?.name || "another profile");
@@ -2212,7 +2220,7 @@ function renderBookPlanSettings(plans) {
     edit.type = "button";
     edit.className = "button button-quiet";
     edit.textContent = "Edit";
-    edit.disabled = plan.status === "completed";
+    edit.disabled = !canManage || plan.status === "completed";
     edit.title = plan.status === "completed" ? "Add a one-off item to extend this completed plan." : "Edit plan metadata and regenerate pending items.";
     edit.addEventListener("click", () => editBookReadingPlan(plan));
 
@@ -2220,7 +2228,7 @@ function renderBookPlanSettings(plans) {
     pause.type = "button";
     pause.className = "button button-quiet";
     pause.textContent = plan.status === "paused" ? "Resume" : "Pause";
-    pause.disabled = plan.status === "completed";
+    pause.disabled = !canManage || plan.status === "completed";
     pause.addEventListener("click", () => updateBookPlanStatus(plan, plan.status === "paused" ? "active" : "paused"));
 
     const reschedule = document.createElement("form");
@@ -2230,10 +2238,12 @@ function renderBookPlanSettings(plans) {
     fromDate.required = true;
     fromDate.value = getSelectedScheduleDate();
     fromDate.setAttribute("aria-label", `Reschedule remaining items in ${plan.title} from date`);
+    fromDate.disabled = !canManage;
     const rescheduleButton = document.createElement("button");
     rescheduleButton.type = "submit";
     rescheduleButton.className = "button button-quiet";
     rescheduleButton.textContent = "Reschedule remaining from date";
+    rescheduleButton.disabled = !canManage;
     reschedule.append(fromDate, rescheduleButton);
     reschedule.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -2244,7 +2254,7 @@ function renderBookPlanSettings(plans) {
     archive.type = "button";
     archive.className = "button button-quiet button-warning";
     archive.textContent = "Archive";
-    archive.disabled = plan.status === "completed";
+    archive.disabled = !canManage || plan.status === "completed";
     archive.title = "Move this plan to the reading plan archive";
     archive.addEventListener("click", () => archiveBookPlan(plan));
     actions.append(edit, pause, archive);
@@ -2261,6 +2271,7 @@ function renderBookPlanSettings(plans) {
 }
 
 function renderPlanQueue(plan) {
+  const canManage = canManageBookPlan(plan);
   const list = document.createElement("ul");
   list.className = "plan-item-editor-list";
   list.setAttribute("aria-label", `${plan.title} queued readings`);
@@ -2271,14 +2282,17 @@ function renderPlanQueue(plan) {
     const selections = document.createElement("input");
     selections.value = formatSelectedChapters(item.chapter_selections);
     selections.setAttribute("aria-label", "Chapter selections");
+    selections.disabled = !canManage;
     const date = document.createElement("input");
     date.type = "date";
     date.value = item.scheduled_date || "";
     date.setAttribute("aria-label", "Scheduled date");
+    date.disabled = !canManage;
     const save = document.createElement("button");
     save.type = "button";
     save.className = "button button-quiet";
     save.textContent = "Save";
+    save.disabled = !canManage;
     save.addEventListener("click", () => savePlanItem(item, {
       chapter_selections: selections.value,
       scheduled_date: date.value || null,
@@ -2294,26 +2308,28 @@ function renderPlanQueue(plan) {
       skip.type = "button";
       skip.className = "button button-quiet";
       skip.textContent = "Skip";
+      skip.disabled = !canManage;
       skip.addEventListener("click", () => savePlanItem(item, { status: "skipped" }));
       const up = document.createElement("button");
       up.type = "button";
       up.className = "button button-quiet";
       up.textContent = "↑";
       const pendingIndex = pendingItems.findIndex((candidate) => candidate.id === item.id);
-      up.disabled = pendingIndex === 0;
+      up.disabled = !canManage || pendingIndex === 0;
       up.setAttribute("aria-label", "Move reading earlier");
       up.addEventListener("click", () => movePlanItem(item, -1, plan.plan_items));
       const down = document.createElement("button");
       down.type = "button";
       down.className = "button button-quiet";
       down.textContent = "↓";
-      down.disabled = pendingIndex === pendingItems.length - 1;
+      down.disabled = !canManage || pendingIndex === pendingItems.length - 1;
       down.setAttribute("aria-label", "Move reading later");
       down.addEventListener("click", () => movePlanItem(item, 1, plan.plan_items));
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "button button-danger";
       remove.textContent = "Remove";
+      remove.disabled = !canManage;
       remove.addEventListener("click", () => removePlanItem(item));
       row.append(skip, up, down, remove);
     } else if (item.status === "skipped") {
@@ -2321,6 +2337,7 @@ function renderPlanQueue(plan) {
       restore.type = "button";
       restore.className = "button button-quiet";
       restore.textContent = "Restore";
+      restore.disabled = !canManage;
       restore.addEventListener("click", () => savePlanItem(item, { status: "pending" }));
       row.append(restore);
     }
@@ -2330,19 +2347,23 @@ function renderPlanQueue(plan) {
 }
 
 function renderAddPlanItemForm(plan) {
+  const canManage = canManageBookPlan(plan);
   const form = document.createElement("form");
   form.className = "plan-add-item-form";
   const selections = document.createElement("input");
   selections.required = true;
   selections.placeholder = "Genesis 1-2; Psalm 1";
   selections.setAttribute("aria-label", "Custom reading chapters");
+  selections.disabled = !canManage;
   const date = document.createElement("input");
   date.type = "date";
   date.setAttribute("aria-label", "Custom reading date");
+  date.disabled = !canManage;
   const add = document.createElement("button");
   add.type = "submit";
   add.className = "button button-quiet";
   add.textContent = "Add one-off reading";
+  add.disabled = !canManage;
   form.append(selections, date, add);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -2725,7 +2746,21 @@ function bookPlanScheduleValues() {
   };
 }
 
+function canManageBookPlan(plan) {
+  if (!state.userId) return false;
+  return plan.user_id === state.userId
+    || (plan.collaborator_user_ids || []).includes(state.userId)
+    || (!plan.profile_id
+      && plan.collaborator_email
+      && state.userEmail
+      && state.userEmail.toLowerCase() === plan.collaborator_email.toLowerCase())
+    || (plan.collaborator_profile_ids || []).some((profileId) => (
+      state.readerProfiles.some((readerProfile) => readerProfile.id === profileId)
+    ));
+}
+
 function canEditPlanPartners(plan) {
+  if (!canManageBookPlan(plan)) return false;
   if (plan.user_id === state.userId) return true;
   const profile = state.readerProfiles.find((readerProfile) => readerProfile.id === plan.profile_id);
   return profile?.owner_user_id === state.userId;

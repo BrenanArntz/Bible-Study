@@ -84,6 +84,20 @@ returns boolean language sql stable security definer set search_path = public, p
     );
 $$;
 
+create or replace function public.reading_plan_is_visible(p_plan_id uuid)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+    select public.reading_plan_is_accessible(p_plan_id)
+        or (
+            public.reading_plan_account_is_registered((select auth.uid()))
+            and exists (
+                select 1
+                from public.study_reading_plans plan
+                where plan.id = p_plan_id
+                  and plan.profile_id is not null
+            )
+        );
+$$;
+
 create or replace function public.registered_reading_partners()
 returns table(user_id uuid, display_name text)
 language sql stable security definer set search_path = public, auth, pg_temp as $$
@@ -145,6 +159,7 @@ revoke all on function public.reading_plan_partner_profiles_are_accessible(uuid[
 revoke all on function public.reading_plan_partner_accounts_are_registered(uuid[]) from public, anon;
 revoke all on function public.reading_plan_account_is_registered(uuid) from public, anon;
 revoke all on function public.reading_plan_is_accessible(uuid) from public, anon;
+revoke all on function public.reading_plan_is_visible(uuid) from public, anon;
 revoke all on function public.guard_reading_plan_partner_profiles() from public, anon;
 revoke all on function public.registered_reading_partners() from public, anon;
 revoke all on function public.registered_reader_profiles() from public, anon;
@@ -152,6 +167,7 @@ grant execute on function public.reading_plan_partner_profiles_are_accessible(uu
 grant execute on function public.reading_plan_partner_accounts_are_registered(uuid[]) to authenticated;
 grant execute on function public.reading_plan_account_is_registered(uuid) to authenticated;
 grant execute on function public.reading_plan_is_accessible(uuid) to authenticated;
+grant execute on function public.reading_plan_is_visible(uuid) to authenticated;
 grant execute on function public.registered_reading_partners() to authenticated;
 grant execute on function public.registered_reader_profiles() to authenticated;
 
@@ -175,6 +191,10 @@ create policy "Users read accessible reading plans"
             select 1
             from unnest(coalesce(collaborator_profile_ids, '{}'::uuid[])) as partner(profile_id)
             where public.profile_is_accessible(partner.profile_id)
+        )
+        or (
+            profile_id is not null
+            and public.reading_plan_account_is_registered((select auth.uid()))
         )
     );
 
@@ -242,10 +262,19 @@ drop policy if exists "Users read accessible reading plan items" on public.study
 drop policy if exists "Users insert accessible reading plan items" on public.study_reading_plan_items;
 drop policy if exists "Users update accessible reading plan items" on public.study_reading_plan_items;
 drop policy if exists "Users delete accessible reading plan items" on public.study_reading_plan_items;
-create policy "Users manage own or profile plan items"
-    on public.study_reading_plan_items for all to authenticated
+create policy "Users read visible reading plan items"
+    on public.study_reading_plan_items for select to authenticated
+    using (public.reading_plan_is_visible(plan_id));
+create policy "Users insert accessible reading plan items"
+    on public.study_reading_plan_items for insert to authenticated
+    with check (public.reading_plan_is_accessible(plan_id));
+create policy "Users update accessible reading plan items"
+    on public.study_reading_plan_items for update to authenticated
     using (public.reading_plan_is_accessible(plan_id))
     with check (public.reading_plan_is_accessible(plan_id));
+create policy "Users delete accessible reading plan items"
+    on public.study_reading_plan_items for delete to authenticated
+    using (public.reading_plan_is_accessible(plan_id));
 
 drop policy if exists "Users read accessible reading completions" on public.study_reading_plan_completions;
 drop policy if exists "Users insert accessible reading completions" on public.study_reading_plan_completions;

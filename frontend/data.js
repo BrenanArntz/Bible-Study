@@ -997,9 +997,22 @@ async function allPlanItems(planIds) {
 
 async function ensureLegacyPlanItems(plans, currentItems) {
   const populatedPlanIds = new Set(currentItems.map((item) => item.plan_id));
+  const legacyViewItems = [];
   const user = await currentUser();
   for (const plan of plans) {
     if (populatedPlanIds.has(plan.id) || !plan.books?.length || !plan.chapters_per_reading) continue;
+    const { data: canManage, error: accessError } = await supabase.rpc("reading_plan_is_accessible", {
+      p_plan_id: plan.id,
+    });
+    if (accessError) return fail(accessError, "Could not check reading plan access");
+    if (!canManage) {
+      legacyViewItems.push(...generatePlanItems(plan, plan.start_date).map((item, index) => ({
+        ...item,
+        id: `readonly-${plan.id}-${index}`,
+      })));
+      populatedPlanIds.add(plan.id);
+      continue;
+    }
     const { data: completions, error: completionError } = await supabase.from("study_reading_plan_completions")
       .select("user_id,scheduled_date,completed_at").eq("plan_id", plan.id);
     if (completionError) return fail(completionError, "Could not migrate existing reading plan completions");
@@ -1047,7 +1060,7 @@ async function ensureLegacyPlanItems(plans, currentItems) {
     }
     populatedPlanIds.add(plan.id);
   }
-  return allPlanItems(plans.map((plan) => plan.id));
+  return [...await allPlanItems(plans.map((plan) => plan.id)), ...legacyViewItems];
 }
 
 async function bookReadingPlans(date = dateKeyInNewYork()) {
@@ -1081,6 +1094,7 @@ async function bookReadingPlans(date = dateKeyInNewYork()) {
       queue.filter((item) => item.status === "pending" && item.scheduled_date && item.scheduled_date < date)
         .forEach((item) => overdueReadings.push({
           plan_id: plan.id,
+          user_id: plan.user_id,
           item_id: item.id,
           title: plan.title,
           scheduled_date: item.scheduled_date,
