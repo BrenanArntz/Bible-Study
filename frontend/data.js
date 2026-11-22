@@ -463,7 +463,7 @@ async function createFromUpload(file, targetPath, continuationPath) {
         path = existing.find((note) => note.category === category && note.identifier === identifier)?.path
           || [...grouped.values()].find((note) => note.category === category && note.identifier === identifier)?.path;
       }
-      if (!path && !identifier && continuationPath && segments.length === 1) {
+      if (!path && !identifier && continuationPath) {
         path = continuationPath;
       }
       if (!path) {
@@ -524,7 +524,8 @@ async function uploadBatch(formData) {
   if (files.length > 20) throw new Error("Upload 20 images or fewer at a time.");
   if (targetPath) await noteByPath(targetPath);
   const items = [];
-  let continuationPath = null;
+  const initialContinuationPath = formData.get("continuation_note");
+  let continuationPath = initialContinuationPath ? safePath(initialContinuationPath) : null;
   for (const file of files) {
     const result = await createFromUpload(file, targetPath, continuationPath);
     items.push(result);
@@ -630,6 +631,12 @@ async function readerProfiles() {
 async function registeredReadingPartners() {
   const { data, error } = await supabase.rpc("registered_reading_partners");
   if (error) return fail(error, "Could not load registered reading partners");
+  return data || [];
+}
+
+async function registeredReaderProfiles() {
+  const { data, error } = await supabase.rpc("registered_reader_profiles");
+  if (error) return fail(error, "Could not load reader profile directory");
   return data || [];
 }
 
@@ -963,8 +970,8 @@ async function fetchReadingPlans() {
   const columns = "id,title,books,chapter_selections,chapters_per_reading,interval_days,start_date,weekdays,cadence_type,status,collaborator_email,collaborator_profile_ids,collaborator_user_ids,profile_id,owner_email,user_id,created_at";
   let query = supabase.from("study_reading_plans").select(columns).order("created_at");
   query = activeReaderProfileId
-    ? query.or(`profile_id.eq.${activeReaderProfileId},collaborator_profile_ids.cs.{${activeReaderProfileId}},collaborator_user_ids.cs.{${user.id}}`)
-    : query.or(`profile_id.is.null,collaborator_user_ids.cs.{${user.id}}`);
+    ? query.or(`profile_id.eq.${activeReaderProfileId},collaborator_profile_ids.cs.{${activeReaderProfileId}}`)
+    : query.or(`profile_id.is.null,collaborator_user_ids.cs.{${user.id}},user_id.eq.${user.id}`);
   const { data, error } = await query;
   if (error) return fail(error, "Could not load book reading plans");
   return data || [];
@@ -1307,8 +1314,8 @@ async function saveBookReadingPlan(payload, id = "") {
       : normalized.collaborator_email,
     collaborator_profile_ids: collaboratorProfileIds,
     collaborator_user_ids: collaboratorUserIds,
-    user_id: user.id,
-    owner_email: user.email || null,
+    user_id: planOwnerId,
+    owner_email: planOwnerEmail,
     profile_id: planProfileId,
   };
   if (!id) {
@@ -1526,7 +1533,7 @@ async function addReadingPlanItem(planId, payload) {
   if (scheduledDate && !validDateKey(scheduledDate)) throw new Error("Choose a valid scheduled date.");
   await currentUser();
   const { data: plan, error: planError } = await supabase.from("study_reading_plans")
-    .select("id,user_id").eq("id", planId).maybeSingle();
+    .select("id,user_id,profile_id").eq("id", planId).maybeSingle();
   if (planError) return fail(planError, "Could not load reading plan");
   if (!plan) throw new Error("Reading plan not found.");
   const { data: rows, error: orderError } = await supabase.from("study_reading_plan_items")
@@ -1535,6 +1542,7 @@ async function addReadingPlanItem(planId, payload) {
   const { data, error } = await supabase.from("study_reading_plan_items").insert({
     plan_id: planId,
     user_id: plan.user_id,
+    profile_id: plan.profile_id ?? null,
     sort_order: rows?.length ? rows[0].sort_order + 1 : 0,
     scheduled_date: scheduledDate,
     chapter_selections: selections,
@@ -1980,7 +1988,7 @@ async function noteImageAction(path, method, params, formData) {
   if (method === "DELETE") {
     const content = removeImageLinks(note.content, filename);
     await putContent(path, content);
-    const otherNotes = (await allNotes()).filter((item) => item.path !== path);
+    const otherNotes = (await allNotes(true)).filter((item) => item.path !== path);
     const shared = otherNotes.some((item) => imageReferences(item.content).includes(filename));
     if (!shared) {
       const user = await currentUser();
@@ -2010,7 +2018,7 @@ async function noteImageAction(path, method, params, formData) {
       else throw new Error(`${error.message} The replacement image was kept in storage in case the note update completed.`);
       throw error;
     }
-    const otherNotes = (await allNotes()).filter((item) => item.path !== path);
+    const otherNotes = (await allNotes(true)).filter((item) => item.path !== path);
     const shared = otherNotes.some((item) => imageReferences(item.content).includes(filename));
     if (!shared) {
       const user = await currentUser();
@@ -2032,6 +2040,7 @@ export async function apiRequest(url, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const path = parsed.pathname;
   if (path === "/api/reader-profiles" && method === "GET") return readerProfiles();
+  if (path === "/api/reading-plan-profiles" && method === "GET") return registeredReaderProfiles();
   if (path === "/api/reading-plan-partners" && method === "GET") return registeredReadingPartners();
   if (path === "/api/reader-profiles" && method === "POST") return createReaderProfile(JSON.parse(options.body));
   if (path === "/api/prayer-categories" && method === "GET") return listPrayerCategories();
@@ -2124,7 +2133,7 @@ export async function apiRequest(url, options = {}) {
       const { data, error } = await supabase.from("study_notes").delete().eq("path", safePath(notePath)).select("path");
       if (error) return fail(error, "Could not delete note");
       if (!data?.length) throw new Error("Note not found or you do not have permission to delete it.");
-      const remaining = await allNotes();
+      const remaining = await allNotes(true);
       const stillUsed = new Set(remaining.flatMap((item) => imageReferences(item.content)));
       const orphaned = [...new Set(filenames)].filter((filename) => !stillUsed.has(filename));
       const user = await currentUser();

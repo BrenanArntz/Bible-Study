@@ -37,6 +37,7 @@ const state = {
   noteDirty: false,
   activeProfileId: null,
   readerProfiles: [],
+  readingPlanProfiles: [],
   registeredPartners: [],
   registeredPartnerError: "",
   prayers: [],
@@ -2186,7 +2187,7 @@ function renderBookPlanSettings(plans) {
     details.append(status);
 
     const collaboratorNames = (plan.collaborator_profile_ids || [])
-      .map((profileId) => state.readerProfiles.find((profile) => profile.id === profileId)?.name || "another profile");
+      .map((profileId) => state.readingPlanProfiles.find((profile) => profile.id === profileId)?.name || "another profile");
     const accountNames = (plan.collaborator_user_ids || [])
       .map((userId) => state.registeredPartners.find((account) => account.user_id === userId)?.display_name || "registered account");
     collaboratorNames.push(...accountNames);
@@ -2248,7 +2249,12 @@ function renderBookPlanSettings(plans) {
     archive.addEventListener("click", () => archiveBookPlan(plan));
     actions.append(edit, pause, archive);
     row.append(details, actions);
-    row.append(renderPlanQueue(plan));
+    const queueDetails = document.createElement("details");
+    queueDetails.className = "plan-queue-details";
+    const queueSummary = document.createElement("summary");
+    queueSummary.textContent = `Customize queued readings (${plan.plan_items.length})`;
+    queueDetails.append(queueSummary, renderPlanQueue(plan));
+    row.append(queueDetails);
     row.append(reschedule, renderAddPlanItemForm(plan));
     elements.bookPlanList.append(row);
   });
@@ -2259,7 +2265,6 @@ function renderPlanQueue(plan) {
   list.className = "plan-item-editor-list";
   list.setAttribute("aria-label", `${plan.title} queued readings`);
   const pendingItems = plan.plan_items.filter((item) => item.status === "pending");
-  const profile = state.readerProfiles.find((readerProfile) => readerProfile.id === state.activeProfileId);
   plan.plan_items.forEach((item) => {
     const row = document.createElement("li");
     row.className = `plan-item-editor plan-item-${item.status}`;
@@ -2309,9 +2314,6 @@ function renderPlanQueue(plan) {
       remove.type = "button";
       remove.className = "button button-danger";
       remove.textContent = "Remove";
-      remove.disabled = profile
-        ? profile.owner_user_id !== state.userId
-        : plan.user_id !== state.userId;
       remove.addEventListener("click", () => removePlanItem(item));
       row.append(skip, up, down, remove);
     } else if (item.status === "skipped") {
@@ -2724,7 +2726,7 @@ function bookPlanScheduleValues() {
 }
 
 function canEditPlanPartners(plan) {
-  if (!plan.profile_id) return plan.user_id === state.userId;
+  if (plan.user_id === state.userId) return true;
   const profile = state.readerProfiles.find((readerProfile) => readerProfile.id === plan.profile_id);
   return profile?.owner_user_id === state.userId;
 }
@@ -3981,9 +3983,9 @@ elements.editor.addEventListener("input", () => {
 });
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-    event.preventEvent?.();
+    if (state.activeView !== "library" || !state.activeNotePath) return;
     event.preventDefault();
-    if (state.activeNotePath) saveNote();
+    saveNote();
   }
 });
 window.addEventListener("beforeunload", (event) => {
@@ -4026,7 +4028,12 @@ async function showSession(session) {
 
 async function loadManagedReaderProfiles() {
   try {
-    state.readerProfiles = await requestJson("/api/reader-profiles");
+    const [profiles, planProfiles] = await Promise.all([
+      requestJson("/api/reader-profiles"),
+      requestJson("/api/reading-plan-profiles"),
+    ]);
+    state.readerProfiles = profiles;
+    state.readingPlanProfiles = planProfiles;
     renderManagedReaderProfiles();
     renderReaderProfileSelectors();
   } catch (error) {
@@ -4051,7 +4058,7 @@ function renderReaderProfileSelectors() {
   for (const select of [elements.todayReaderProfile, elements.statsReaderProfile]) {
     if (!select) continue;
     select.replaceChildren(new Option("My Reading", ""));
-    state.readerProfiles.forEach((profile) => select.append(new Option(profile.name, profile.id)));
+    state.readingPlanProfiles.forEach((profile) => select.append(new Option(profile.name, profile.id)));
     select.value = state.activeProfileId || "";
   }
   const editingPlan = Boolean(elements.bookPlanEditId.value);
@@ -4075,7 +4082,7 @@ function renderBookPlanPartnerProfiles(
 ) {
   const selectedProfiles = new Set(selectedProfileIds.filter((profileId) => profileId && profileId !== excludedProfileId));
   const selectedUsers = new Set(selectedUserIds.filter(Boolean));
-  const profiles = state.readerProfiles.filter((profile) => profile.id !== excludedProfileId);
+  const profiles = state.readingPlanProfiles.filter((profile) => profile.id !== excludedProfileId);
   const accounts = state.registeredPartners.filter((account) => account.user_id !== state.userId);
   elements.bookPlanPartnerProfiles.replaceChildren();
   const appendPartnerGroup = (title, items, idKey, nameKey, type, selectedIds, missingIds = []) => {
@@ -4137,7 +4144,7 @@ function renderBookPlanPartnerProfiles(
     ? `Could not load registered accounts: ${state.registeredPartnerError}`
     : canEdit
       ? "Select any profiles or registered accounts to share this plan with."
-      : "Only the owner profile can change who this plan is shared with.";
+      : "Only the plan creator or profile owner can change who this plan is shared with.";
 }
 
 function selectedPlanPartnerIds(type) {
@@ -4285,9 +4292,12 @@ function clearSignedOutState() {
   state.userId = null;
   state.userEmail = null;
   state.displayName = null;
+  state.activeProfileId = null;
+  setActiveReaderProfile(null);
   state.registeredPartners = [];
   state.registeredPartnerError = "";
   state.readerProfiles = [];
+  state.readingPlanProfiles = [];
   state.prayers = [];
   state.prayerCategories = [];
   state.prayerRequestId += 1;

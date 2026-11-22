@@ -116,19 +116,18 @@ form.addEventListener("submit", async (event) => {
 
   try {
     const completed = [];
+    let continuationNote = "";
     for (let index = 0; index < files.length; index += 1) {
       setStatus(`Transcribing page ${index + 1} of ${files.length}…`);
       const formData = new FormData();
       formData.append("files", files[index]);
       if (targetNote) formData.append("target_note", targetNote);
+      else if (continuationNote) formData.append("continuation_note", continuationNote);
       const result = await apiRequest("/api/uploads", { method: "POST", body: formData });
       completed.push(...(result.items || []));
-      if (index === 0 && !targetNote) {
-        const firstPath = completed[0]?.note_path;
-        if (firstPath) sessionStorage.setItem("scripture-study:current-upload", JSON.stringify({
-          path: firstPath,
-          title: completed[0]?.note_title || "",
-        }));
+      if (!targetNote) {
+        const latestItem = result.items?.at(-1);
+        continuationNote = latestItem?.note_paths?.at(-1) || latestItem?.note_path || continuationNote;
       }
     }
 
