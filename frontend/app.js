@@ -56,6 +56,7 @@ const elements = {
   statsRefreshButton: document.querySelector("#stats-refresh-button"),
   statsStatus: document.querySelector("#stats-status"),
   statsSummary: document.querySelector("#stats-summary"),
+  statsResetAllButton: document.querySelector("#stats-reset-all-button"),
   prayersView: document.querySelector("#prayers-view"),
   prayerAddToggle: document.querySelector("#prayer-add-toggle"),
   prayerCategoriesToggle: document.querySelector("#prayer-categories-toggle"),
@@ -3498,6 +3499,8 @@ function renderReadingStatistics(stats, answeredPrayerTotal = null) {
   elements.statsSummary.replaceChildren();
   elements.statsTestamentProgress.replaceChildren();
   elements.statsBookList.replaceChildren();
+  elements.statsResetAllButton.hidden = false;
+  elements.statsResetAllButton.dataset.resetBookKeys = JSON.stringify(stats.books.map((book) => book.key));
   if (!state.activeProfileId) {
     appendStatCard("NOTES TAKEN", stats.note_count.toLocaleString(), "Notes in your study library");
     if (Number.isInteger(answeredPrayerTotal)) {
@@ -3529,6 +3532,15 @@ function renderReadingStatistics(stats, answeredPrayerTotal = null) {
     const count = document.createElement("span");
     count.textContent = `${testament.unique_chapters_read} of ${testament.total_chapters} chapters`;
     label.append(name, count);
+    const resetButton = document.createElement("button");
+    resetButton.className = "button button-quiet stats-testament-reset";
+    resetButton.type = "button";
+    resetButton.dataset.resetBookKeys = JSON.stringify(
+      stats.books.filter((book) => book.testament === testament.name).map((book) => book.key),
+    );
+    resetButton.dataset.resetDescription = testament.name;
+    resetButton.textContent = `Reset ${testament.name}`;
+    label.append(resetButton);
     const progress = document.createElement("div");
     progress.className = "progress-track";
     const bar = document.createElement("span");
@@ -3542,6 +3554,8 @@ function renderReadingStatistics(stats, answeredPrayerTotal = null) {
   });
 
   stats.books.forEach((book) => {
+    const entry = document.createElement("div");
+    entry.className = "stats-book-entry";
     const details = document.createElement("details");
     details.className = "stats-book";
     const summary = document.createElement("summary");
@@ -3550,7 +3564,7 @@ function renderReadingStatistics(stats, answeredPrayerTotal = null) {
     const name = document.createElement("strong");
     name.textContent = book.name;
     const count = document.createElement("span");
-    count.textContent = `${book.unique_chapters_read} / ${book.total_chapters} chapters · ${book.chapter_reads} reads`;
+    count.textContent = `${book.unique_chapters_read} / ${book.total_chapters} chapters · ${book.read_throughs} whole-book ${book.read_throughs === 1 ? "read" : "reads"}`;
     heading.append(name, count);
     summary.append(heading);
     const progress = document.createElement("span");
@@ -3564,7 +3578,7 @@ function renderReadingStatistics(stats, answeredPrayerTotal = null) {
     book.chapters.forEach((chapter) => {
       const item = document.createElement("span");
       item.className = "stats-chapter";
-      item.classList.toggle("read", chapter.reads > 0);
+      item.classList.toggle("read", chapter.progress_reads > 0);
       item.title = `${book.name} ${chapter.chapter}: read ${chapter.reads} ${chapter.reads === 1 ? "time" : "times"}`;
       item.setAttribute("aria-label", item.title);
       const chapterNumber = document.createElement("span");
@@ -3575,8 +3589,39 @@ function renderReadingStatistics(stats, answeredPrayerTotal = null) {
       chapters.append(item);
     });
     details.append(summary, chapters);
-    elements.statsBookList.append(details);
+    const resetButton = document.createElement("button");
+    resetButton.className = "button button-quiet stats-book-reset";
+    resetButton.type = "button";
+    resetButton.dataset.resetBookKey = book.key;
+    resetButton.dataset.resetBookName = book.name;
+    resetButton.textContent = `Reset ${book.name} progress`;
+    details.append(resetButton);
+    entry.append(details);
+    elements.statsBookList.append(entry);
   });
+}
+
+async function resetReadingProgress(bookKeys, bookDescription, button) {
+  if (!window.confirm(`Reset progress through ${bookDescription}? Reading history and read counts will be kept.`)) return;
+  button.disabled = true;
+  try {
+    await requestJson("/api/reading-progress-resets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ book_keys: bookKeys }),
+    });
+    const refreshed = await loadReadingStatistics();
+    showToast(
+      refreshed
+        ? `${bookDescription} progress reset. Reading history was kept.`
+        : `${bookDescription} progress reset, but stats could not be refreshed.`,
+      !refreshed,
+    );
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function loadReadingStatistics() {
@@ -3599,11 +3644,13 @@ async function loadReadingStatistics() {
       elements.statsStatus.hidden = false;
       elements.statsStatus.textContent = `Could not load answered prayer count: ${prayerCountError}`;
     }
+    return true;
   } catch (error) {
     elements.statsSummary.replaceChildren();
     elements.statsTestamentProgress.replaceChildren();
     elements.statsBookList.replaceChildren();
     elements.statsStatus.textContent = `Could not load reading stats: ${error.message}`;
+    return false;
   } finally {
     elements.statsRefreshButton.disabled = false;
   }
@@ -3919,6 +3966,28 @@ window.addEventListener("popstate", () => {
 elements.esvForm.addEventListener("submit", lookupEsv);
 elements.noteSearchForm.addEventListener("submit", searchNotes);
 elements.statsRefreshButton.addEventListener("click", loadReadingStatistics);
+elements.statsResetAllButton.addEventListener("click", () => {
+  const bookKeys = JSON.parse(elements.statsResetAllButton.dataset.resetBookKeys || "[]");
+  void resetReadingProgress(bookKeys, "all Bible books", elements.statsResetAllButton);
+});
+elements.statsTestamentProgress.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-reset-description]");
+  if (!button) return;
+  void resetReadingProgress(
+    JSON.parse(button.dataset.resetBookKeys || "[]"),
+    button.dataset.resetDescription,
+    button,
+  );
+});
+elements.statsBookList.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-reset-book-key]");
+  if (!button) return;
+  void resetReadingProgress(
+    [button.dataset.resetBookKey],
+    button.dataset.resetBookName,
+    button,
+  );
+});
 elements.prayerAddToggle.addEventListener("click", () => {
   const open = elements.prayerFormPanel.hidden;
   elements.prayerFormPanel.hidden = !open;

@@ -614,7 +614,7 @@
             <div>
               <p class="eyebrow">YOUR STUDY OVER TIME</p>
               <h1 id="stats-title">Reading Stats</h1>
-              <p class="subheading">Every plan check-off and manual reading log counts here. Re-reading a chapter counts again.</p>
+              <p class="subheading">Reading history is preserved. Book read counts reflect completed whole-book read-throughs.</p>
             </div>
             <label class="reader-profile-control stats-reader-control">Reader
               <select id="stats-reader-profile" aria-label="Choose reader for stats">
@@ -634,7 +634,8 @@
           <section class="stats-books-section" aria-labelledby="stats-books-title">
             <div class="section-heading">
               <div><p class="eyebrow">CHAPTERS READ</p><h2 id="stats-books-title">Books of the Bible</h2></div>
-              <p class="muted">Expand a book to see how many times each chapter was logged or checked off.</p>
+              <p class="muted">Expand a book to see historical chapter totals. Resetting progress only changes current coverage and completion.</p>
+              <button class="button button-quiet" id="stats-reset-all-button" type="button" hidden>Reset all book progress</button>
             </div>
             <div class="stats-book-list" id="stats-book-list"></div>
           </section>

@@ -215,11 +215,13 @@ code { color: var(--accent); font-size: .95em; }
 .testament-row { display: grid; gap: 9px; }
 .testament-label { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 11px; }
 .testament-label strong { color: var(--text); font-weight: 600; }
+.stats-testament-reset { margin-left: auto; padding: 5px 8px; white-space: nowrap; }
 .stats-books-section { margin-top: 30px; }
 .stats-books-section .section-heading { align-items: flex-end; }
 .stats-books-section .section-heading h2 { margin: 0; font-family: Georgia, ui-serif, serif; font-size: 22px; font-weight: 500; }
 .stats-books-section .section-heading .muted { max-width: 310px; margin: 0; font-size: 11px; line-height: 1.5; }
 .stats-book-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stats-book-entry { display: grid; align-content: start; gap: 7px; min-width: 0; }
 .stats-book { min-width: 0; padding: 13px 15px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
 .stats-book summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "heading toggle" "progress progress"; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
 .stats-book summary::-webkit-details-marker { display: none; }
@@ -229,6 +231,7 @@ code { color: var(--accent); font-size: .95em; }
 .stats-book-heading strong { font-size: 12px; font-weight: 600; }
 .stats-book-heading > span { color: var(--muted); font-size: 10px; text-align: right; }
 .stats-book-progress { grid-area: progress; width: 100%; }
+.stats-book-reset { justify-self: start; }
 .stats-chapters { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 6px; margin-top: 13px; }
 .stats-chapter { display: flex; justify-content: space-between; gap: 3px; padding: 5px 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--quiet); font-size: 10px; }
 .stats-chapter.read { border-color: rgba(129, 182, 155, .38); color: var(--green); background: rgba(129, 182, 155, .08); }

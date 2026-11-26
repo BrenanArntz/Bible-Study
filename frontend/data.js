@@ -1206,19 +1206,55 @@ async function fetchReadingLogs(date) {
   }));
 }
 
+async function fetchBookProgressResets() {
+  let query = supabase.from("bible_book_progress_resets")
+    .select("book_key,reset_at")
+    .order("reset_at", { ascending: true });
+  query = activeReaderProfileId
+    ? query.eq("profile_id", activeReaderProfileId)
+    : query.is("profile_id", null);
+  const { data, error } = await query;
+  if (error) return fail(error, "Could not load Bible book progress resets");
+  return data || [];
+}
+
+async function resetBookProgress(payload) {
+  const requestedKeys = Array.isArray(payload?.book_keys) ? payload.book_keys : [];
+  const bookKeys = [...new Set(requestedKeys)];
+  const validBookKeys = new Set([...BIBLE_CHAPTER_COUNTS.keys()].filter((key) => key !== "song of songs"));
+  if (!bookKeys.length || bookKeys.some((key) => typeof key !== "string" || !validBookKeys.has(key))) {
+    throw new Error("Select one or more valid Bible books to reset.");
+  }
+  const user = await currentUser();
+  const { error } = await supabase.from("bible_book_progress_resets").insert(
+    bookKeys.map((bookKey) => ({
+      user_id: user.id,
+      profile_id: activeReaderProfileId,
+      book_key: bookKey,
+    })),
+  );
+  if (error) return fail(error, "Could not reset Bible book progress");
+  return { reset_book_keys: bookKeys };
+}
+
 async function backfillLegacyChapterReadings() {
   const { error } = await supabase.rpc("backfill_legacy_chapter_readings");
   if (error) return fail(error, "Could not import existing chapter readings");
 }
 
 async function readingStatistics() {
-  const [{ count: noteCount, error: noteError }, logs] = await Promise.all([
+  const [{ count: noteCount, error: noteError }, logs, progressResets] = await Promise.all([
     activeReaderProfileId
       ? Promise.resolve({ count: 0, error: null })
       : supabase.from("study_notes").select("id", { count: "exact", head: true }).in("category", NOTE_CATEGORIES),
     fetchReadingLogs(),
+    fetchBookProgressResets(),
   ]);
   if (noteError) return fail(noteError, "Could not count study notes");
+  const latestResetByBook = new Map();
+  for (const reset of progressResets) {
+    latestResetByBook.set(reset.book_key, Date.parse(reset.reset_at));
+  }
   const books = [...BIBLE_CHAPTER_COUNTS.entries()]
     .filter(([book]) => book !== "song of songs")
     .map(([key, chapterCount], index) => ({
@@ -1226,21 +1262,25 @@ async function readingStatistics() {
       name: canonicalBookName(key),
       testament: index < 39 ? "Old Testament" : "New Testament",
       total_chapters: chapterCount,
-      chapters: Array.from({ length: chapterCount }, (_, chapter) => ({ chapter: chapter + 1, reads: 0 })),
+      chapters: Array.from({ length: chapterCount }, (_, chapter) => ({ chapter: chapter + 1, reads: 0, progress_reads: 0 })),
     }));
   const booksByKey = new Map(books.map((book) => [book.key, book]));
   const readingDays = new Set();
   let totalChapterReads = 0;
   for (const log of logs) {
     if (!validDateKey(log.read_date)) continue;
+    const readTimestamp = Date.parse(log.created_at);
     for (const selection of log.chapter_selections || []) {
       const bookKey = selection.book.toLowerCase() === "song of songs" ? "song of solomon" : selection.book.toLowerCase();
       const book = booksByKey.get(bookKey);
       if (!book) continue;
+      const resetTimestamp = latestResetByBook.get(bookKey);
+      const countsTowardProgress = resetTimestamp === undefined || readTimestamp > resetTimestamp;
       for (let chapterNumber = selection.start; chapterNumber <= selection.end; chapterNumber += 1) {
         const chapter = book.chapters[chapterNumber - 1];
         if (!chapter) continue;
         chapter.reads += 1;
+        if (countsTowardProgress) chapter.progress_reads += 1;
         totalChapterReads += 1;
       }
     }
@@ -1248,12 +1288,14 @@ async function readingStatistics() {
   }
 
   const bookStats = books.map((book) => {
-    const uniqueChaptersRead = book.chapters.filter((chapter) => chapter.reads > 0).length;
+    const uniqueChaptersRead = book.chapters.filter((chapter) => chapter.progress_reads > 0).length;
     const chapterReads = book.chapters.reduce((total, chapter) => total + chapter.reads, 0);
+    const readThroughs = Math.min(...book.chapters.map((chapter) => chapter.reads));
     return {
       ...book,
       unique_chapters_read: uniqueChaptersRead,
       chapter_reads: chapterReads,
+      read_throughs: readThroughs,
       completed: uniqueChaptersRead === book.total_chapters,
     };
   });
@@ -2091,6 +2133,7 @@ export async function apiRequest(url, options = {}) {
   if (path === "/api/reading-logs" && method === "POST") return saveReadingLog(JSON.parse(options.body));
   if (path === "/api/reading-status" && method === "GET") return readingDayStatus(parsed.searchParams.get("date") || undefined);
   if (path === "/api/reading-statistics" && method === "GET") return readingStatistics();
+  if (path === "/api/reading-progress-resets" && method === "POST") return resetBookProgress(JSON.parse(options.body));
   if (path === "/api/tasks" && method === "GET") return taskPlan(parsed.searchParams.get("date") || undefined);
   if (path === "/api/tasks" && method === "POST") return saveTask(JSON.parse(options.body));
   const readingLog = path.match(/^\/api\/reading-logs\/([0-9a-f-]+)$/i);
