@@ -776,6 +776,16 @@ export function scheduledDateForIndex(plan, index) {
   return dateFromDayNumber(dateDayNumber(plan.start_date) + index * interval);
 }
 
+function nextCadenceDateAfter(plan, dateKey) {
+  if (!validDateKey(dateKey)) throw new Error("Use a valid reading plan date.");
+  if (plan.cadence_type === "weekdays" && Array.isArray(plan.weekdays) && plan.weekdays.length > 0) {
+    const dayAfterDate = dateFromDayNumber(dateDayNumber(dateKey) + 1);
+    return scheduledDateForIndex({ ...plan, start_date: dayAfterDate }, 0);
+  }
+  const interval = plan.interval_days || 1;
+  return dateFromDayNumber(dateDayNumber(dateKey) + interval);
+}
+
 export function readingIndexForDate(plan, dateKey) {
   if (!validDateKey(dateKey) || !validDateKey(plan.start_date) || dateKey < plan.start_date) {
     return -1;
@@ -1266,10 +1276,16 @@ async function readingStatistics() {
     }));
   const booksByKey = new Map(books.map((book) => [book.key, book]));
   const readingDays = new Set();
+  const dailyCounts = {};
   let totalChapterReads = 0;
   for (const log of logs) {
     if (!validDateKey(log.read_date)) continue;
     const readTimestamp = Date.parse(log.created_at);
+    const chapterCount = (log.chapter_selections || []).reduce(
+      (total, selection) => total + selection.end - selection.start + 1,
+      0,
+    );
+    dailyCounts[log.read_date] = (dailyCounts[log.read_date] || 0) + chapterCount;
     for (const selection of log.chapter_selections || []) {
       const bookKey = selection.book.toLowerCase() === "song of songs" ? "song of solomon" : selection.book.toLowerCase();
       const book = booksByKey.get(bookKey);
@@ -1331,6 +1347,7 @@ async function readingStatistics() {
     completed_books: bookStats.filter((book) => book.completed).length,
     testaments: testamentStats,
     books: bookStats,
+    daily_counts: dailyCounts,
   };
 }
 
@@ -1463,6 +1480,51 @@ async function reschedulePendingItems(planId, plan, startDate) {
       .update({ scheduled_date: scheduledDate }).eq("id", pending[index].id);
     if (error) return fail(error, "Could not reschedule remaining plan items");
   }
+}
+
+async function readAheadBookReadingPlan(id, payload = {}) {
+  if (!UUID_PATTERN.test(id)) throw new Error("Invalid book reading plan.");
+  const date = String(payload.date || dateKeyInNewYork());
+  if (!validDateKey(date)) throw new Error("Choose a valid reading date.");
+  const { data: plan, error: planError } = await supabase.from("study_reading_plans")
+    .select("id,status,start_date,cadence_type,interval_days,weekdays")
+    .eq("id", id)
+    .maybeSingle();
+  if (planError) return fail(planError, "Could not load book reading plan");
+  if (!plan) throw new Error("Reading plan not found.");
+  if (plan.status !== "active") throw new Error("Only active reading plans can be read ahead.");
+
+  const { data: pendingItems, error: nextItemError } = await supabase.from("study_reading_plan_items")
+    .select("id,sort_order,scheduled_date,chapter_selections")
+    .eq("plan_id", id)
+    .eq("status", "pending")
+    .order("sort_order")
+    .order("id");
+  if (nextItemError) return fail(nextItemError, "Could not load the next reading plan item");
+  const nextItem = (pendingItems || []).find((item) => item.scheduled_date >= date) || pendingItems?.[0];
+  if (!nextItem) throw new Error("No pending reading remains in this plan.");
+
+  const reference = formatChapterSelections(nextItem.chapter_selections);
+  const completion = await toggleBookReading(nextItem.id, date);
+  if (!completion.completed) throw new Error("This reading item is no longer pending.");
+
+  const { count, error: remainingError } = await supabase.from("study_reading_plan_items")
+    .select("id", { count: "exact", head: true })
+    .eq("plan_id", id)
+    .eq("status", "pending");
+  if (remainingError) return fail(remainingError, "Could not check remaining reading plan items");
+  if (!count) {
+    await syncReadingPlanStatus(id);
+    return { completed_item_id: nextItem.id, reference, next_scheduled_date: null };
+  }
+
+  const nextStart = nextCadenceDateAfter(plan, date);
+  await reschedulePendingItems(id, plan, nextStart);
+  const { error: updateError } = await supabase.from("study_reading_plans")
+    .update({ start_date: nextStart })
+    .eq("id", id);
+  if (updateError) return fail(updateError, "Could not update reading plan start date");
+  return { completed_item_id: nextItem.id, reference, next_scheduled_date: nextStart };
 }
 
 async function toggleBookReading(itemId, date) {
@@ -2126,6 +2188,11 @@ export async function apiRequest(url, options = {}) {
   if (path === "/api/search/notes" && method === "GET") return searchNotes(parsed.searchParams);
   if (path === "/api/book-reading-plans" && method === "GET") return bookReadingPlans(parsed.searchParams.get("date") || undefined);
   if (path === "/api/book-reading-plans" && method === "POST") return saveBookReadingPlan(JSON.parse(options.body));
+  const planReadAhead = path.match(/^\/api\/book-reading-plans\/([0-9a-f-]+)\/read-ahead$/i);
+  if (planReadAhead && method === "POST") {
+    const body = options.body ? JSON.parse(options.body) : {};
+    return readAheadBookReadingPlan(planReadAhead[1], body);
+  }
   if (path === "/api/chapter-readings" && method === "POST") return saveChapterReading(JSON.parse(options.body));
   if (path === "/api/reading-logs" && method === "GET") {
     return fetchReadingLogs(parsed.searchParams.get("date") || "");

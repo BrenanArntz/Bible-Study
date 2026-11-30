@@ -625,6 +625,20 @@
           </div>
           <p class="empty-state stats-status" id="stats-status" role="status" aria-live="polite" hidden></p>
           <div class="stats-summary" id="stats-summary"></div>
+          <section class="panel-card stats-heatmap-card" aria-labelledby="stats-heatmap-title">
+            <div class="panel-heading">
+              <div><p class="eyebrow">CONSISTENCY</p><h2 id="stats-heatmap-title">Reading activity</h2></div>
+            </div>
+            <div class="stats-heatmap" id="stats-heatmap" role="region" aria-label="Reading activity calendar" tabindex="0"></div>
+            <div class="stats-heatmap-legend" aria-label="Less to more chapters read">
+              <span>Less</span>
+              <span class="heatmap-cell" data-level="0" aria-hidden="true"></span>
+              <span class="heatmap-cell" data-level="1" aria-hidden="true"></span>
+              <span class="heatmap-cell" data-level="2" aria-hidden="true"></span>
+              <span class="heatmap-cell" data-level="3" aria-hidden="true"></span>
+              <span>More</span>
+            </div>
+          </section>
           <section class="panel-card stats-testaments" aria-labelledby="stats-testaments-title">
             <div class="panel-heading">
               <div><p class="eyebrow">SCRIPTURE COVERAGE</p><h2 id="stats-testaments-title">Progress by testament</h2></div>
@@ -682,6 +696,17 @@
             </form>
             <p class="auth-message" id="managed-reader-message" role="status" aria-live="polite"></p>
             <ul class="managed-reader-list" id="managed-reader-list"></ul>
+          </section>
+          <section class="panel-card account-card reminder-card" aria-labelledby="reminder-title">
+            <div class="panel-heading">
+              <div><p class="eyebrow">DAILY HABIT</p><h2 id="reminder-title">Daily Reading Reminder</h2></div>
+            </div>
+            <p class="muted reminder-description">9:00 PM ET if no chapter is logged.</p>
+            <div class="reminder-controls">
+              <button class="button button-quiet" id="reminder-toggle" type="button" aria-pressed="false" disabled>Enable 9:00 PM reminder</button>
+              <button class="button button-quiet" id="reminder-test-button" type="button" disabled>Send test notification</button>
+            </div>
+            <p class="auth-message reminder-status" id="reminder-status" role="status" aria-live="polite">Sign in to manage your reading reminder.</p>
           </section>
         </section>
       </div>

@@ -9,6 +9,7 @@ import {
   normalizeChapterSelections,
   setActiveReaderProfile,
 } from "./data.js";
+import { VAPID_PUBLIC_KEY } from "./supabase-config.js";
 import { supabase } from "./supabase-client.js";
 
 // --- Application state, DOM bindings, and shared reference data ---
@@ -43,6 +44,7 @@ const state = {
   prayers: [],
   prayerCategories: [],
   prayerRequestId: 0,
+  reminderEnabled: false,
 };
 
 const elements = {
@@ -56,6 +58,7 @@ const elements = {
   statsRefreshButton: document.querySelector("#stats-refresh-button"),
   statsStatus: document.querySelector("#stats-status"),
   statsSummary: document.querySelector("#stats-summary"),
+  statsHeatmap: document.querySelector("#stats-heatmap"),
   statsResetAllButton: document.querySelector("#stats-reset-all-button"),
   prayersView: document.querySelector("#prayers-view"),
   prayerAddToggle: document.querySelector("#prayer-add-toggle"),
@@ -176,6 +179,9 @@ const elements = {
   accountEmail: document.querySelector("#account-email"),
   accountMessage: document.querySelector("#account-message"),
   accountSaveButton: document.querySelector("#account-save-button"),
+  reminderToggle: document.querySelector("#reminder-toggle"),
+  reminderTestButton: document.querySelector("#reminder-test-button"),
+  reminderStatus: document.querySelector("#reminder-status"),
   signoutButton: document.querySelector("#signout-button"),
   todayReaderProfile: document.querySelector("#today-reader-profile"),
   statsReaderProfile: document.querySelector("#stats-reader-profile"),
@@ -288,6 +294,43 @@ elements.accountForm.addEventListener("submit", async (event) => {
     elements.accountMessage.textContent = `Could not save your name: ${error.message}`;
   } finally {
     elements.accountSaveButton.disabled = false;
+  }
+});
+
+elements.reminderToggle.addEventListener("click", async () => {
+  elements.reminderToggle.disabled = true;
+  elements.reminderTestButton.disabled = true;
+  try {
+    if (state.reminderEnabled) {
+      await disableReadingReminder();
+    } else {
+      await enableReadingReminder();
+    }
+  } catch (error) {
+    elements.reminderStatus.textContent = `Could not update reading reminder: ${error.message}`;
+  } finally {
+    updateReminderControls();
+  }
+});
+
+elements.reminderTestButton.addEventListener("click", async () => {
+  elements.reminderTestButton.disabled = true;
+  elements.reminderStatus.textContent = "Sending a test notification…";
+  try {
+    const { data, error } = await supabase.functions.invoke("send-reading-reminders", {
+      body: { test: true },
+    });
+    if (error) throw error;
+    if (data.failed) throw new Error("The push service could not deliver the test notification.");
+    elements.reminderStatus.textContent = data.sent
+      ? "Test notification sent."
+      : data.expired
+        ? "This push subscription expired. Enable the reminder again to subscribe this browser."
+        : "No enabled push subscription was found for this browser.";
+  } catch (error) {
+    elements.reminderStatus.textContent = `Could not send test notification: ${error.message}`;
+  } finally {
+    updateReminderControls();
   }
 });
 
@@ -2145,6 +2188,29 @@ function renderBookReadingPlans(plans, date, overdueReadings = [], completedPlan
     reading,
     date,
   ));
+  plans.forEach((plan) => {
+    if (plan.status !== "active" || !canManageBookPlan(plan)) return;
+    const pendingItems = [...(plan.plan_items || [])]
+      .filter((item) => item.status === "pending")
+      .sort((left, right) => left.sort_order - right.sort_order || left.id.localeCompare(right.id));
+    const nextItem = pendingItems.find((item) => item.scheduled_date >= date) || pendingItems[0];
+    if (!nextItem) return;
+    const alreadyShown = (plan.readings || []).some((reading) => reading.item_id === nextItem.id);
+    if (!(plan.next_reading?.date > date || !alreadyShown)) return;
+
+    const row = document.createElement("li");
+    row.className = "book-plan-read-ahead";
+    const description = document.createElement("p");
+    const reference = formatSelectedChapters(nextItem.chapter_selections);
+    description.textContent = `Read ahead · ${plan.title}: Next up ${formatDate(nextItem.scheduled_date)} · ${reference}`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button button-quiet";
+    button.textContent = "Read next & shift schedule";
+    button.addEventListener("click", () => readAheadBookPlan(plan, nextItem, button));
+    row.append(description, button);
+    elements.bookPlanTodayList.append(row);
+  });
   elements.bookPlanOverdueList.replaceChildren();
   elements.bookPlanOverdueSection.hidden = overdueReadings.length === 0;
   overdueReadings.forEach((reading) => appendBookReadingItem(
@@ -2852,6 +2918,32 @@ async function toggleBookReadingCompletion(itemId, date) {
   }
 }
 
+async function readAheadBookPlan(plan, nextItem, button) {
+  const reference = formatSelectedChapters(nextItem.chapter_selections);
+  if (!window.confirm(`Read ${reference} now and shift the remaining schedule forward?`)) return;
+  button.disabled = true;
+  try {
+    const result = await requestJson(`/api/book-reading-plans/${plan.id}/read-ahead`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: getSelectedScheduleDate() }),
+    });
+    await Promise.all([
+      loadBookReadingPlans(),
+      loadReadingLogs(),
+      loadTodayReadingStatus(),
+      loadReadingStatisticsIfVisible(),
+    ]);
+    showToast(result.next_scheduled_date
+      ? `Read ${result.reference}. Next reading is scheduled for ${formatDate(result.next_scheduled_date)}.`
+      : `Read ${result.reference}. This reading plan is complete.`);
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function saveQuickChapterReading(event) {
   event.preventDefault();
   elements.quickReadingSaveButton.disabled = true;
@@ -3494,9 +3586,51 @@ function appendStatCard(title, value, description) {
   elements.statsSummary.append(card);
 }
 
+function renderReadingHeatmap(dailyCounts = {}) {
+  const heatmap = elements.statsHeatmap;
+  if (!heatmap) return;
+  heatmap.replaceChildren();
+
+  const grid = document.createElement("div");
+  grid.className = "stats-heatmap-grid";
+  grid.setAttribute("role", "group");
+  grid.setAttribute("aria-label", "Daily chapters read over the last 26 weeks");
+  const today = dateKeyInNewYork();
+  const todayNumber = Math.floor(Date.parse(`${today}T00:00:00Z`) / 86400000);
+  const todayWeekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+  const firstDayNumber = todayNumber - todayWeekday - (25 * 7);
+  const dateFormatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+
+  for (let dayNumber = firstDayNumber; dayNumber <= todayNumber; dayNumber += 1) {
+    const date = new Date(dayNumber * 86400000);
+    const dateKey = date.toISOString().slice(0, 10);
+    const weekday = date.getUTCDay();
+    const week = Math.floor((dayNumber - firstDayNumber) / 7);
+    const count = dailyCounts[dateKey] || 0;
+    const level = count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : 3;
+    const cell = document.createElement("span");
+    const description = `${dateFormatter.format(date)}: ${count ? `${count} ${count === 1 ? "chapter" : "chapters"} read` : "No chapters logged"}`;
+    cell.className = "heatmap-cell";
+    cell.dataset.level = String(level);
+    cell.title = description;
+    cell.setAttribute("aria-label", description);
+    cell.setAttribute("role", "img");
+    cell.style.gridColumn = String(week + 1);
+    cell.style.gridRow = String(weekday + 1);
+    grid.append(cell);
+  }
+  heatmap.append(grid);
+}
+
 function renderReadingStatistics(stats, answeredPrayerTotal = null) {
   elements.statsStatus.hidden = true;
   elements.statsSummary.replaceChildren();
+  renderReadingHeatmap(stats.daily_counts);
   elements.statsTestamentProgress.replaceChildren();
   elements.statsBookList.replaceChildren();
   elements.statsResetAllButton.hidden = false;
@@ -3647,6 +3781,7 @@ async function loadReadingStatistics() {
     return true;
   } catch (error) {
     elements.statsSummary.replaceChildren();
+    elements.statsHeatmap?.replaceChildren();
     elements.statsTestamentProgress.replaceChildren();
     elements.statsBookList.replaceChildren();
     elements.statsStatus.textContent = `Could not load reading stats: ${error.message}`;
@@ -4098,6 +4233,145 @@ window.addEventListener("beforeunload", (event) => {
   event.returnValue = "";
 });
 
+function reminderPushSupportError() {
+  if (!window.isSecureContext) return "Web Push reminders require a secure HTTPS connection.";
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || typeof Notification === "undefined") {
+    return "This browser does not support Web Push notifications. On iOS, add the app to your Home Screen and open it there.";
+  }
+  return "";
+}
+
+function updateReminderControls() {
+  const supportError = reminderPushSupportError();
+  const configured = Boolean(VAPID_PUBLIC_KEY.trim());
+  const notificationsAvailable = typeof Notification !== "undefined";
+  elements.reminderToggle.textContent = state.reminderEnabled
+    ? "Disable reminder"
+    : "Enable 9:00 PM reminder";
+  elements.reminderToggle.setAttribute("aria-pressed", String(state.reminderEnabled));
+  elements.reminderToggle.disabled = !state.userId
+    || Boolean(supportError)
+    || (!configured && !state.reminderEnabled);
+  elements.reminderTestButton.disabled = !state.userId
+    || !state.reminderEnabled
+    || Boolean(supportError)
+    || !configured
+    || !notificationsAvailable
+    || Notification.permission !== "granted";
+}
+
+function decodeVapidPublicKey(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+  return Uint8Array.from(window.atob(padded), (character) => character.charCodeAt(0));
+}
+
+async function readyPushRegistration() {
+  const supportError = reminderPushSupportError();
+  if (supportError) throw new Error(supportError);
+  await navigator.serviceWorker.register("./sw.js");
+  return navigator.serviceWorker.ready;
+}
+
+async function loadReadingReminderSettings() {
+  state.reminderEnabled = false;
+  if (!state.userId) {
+    elements.reminderStatus.textContent = "Sign in to manage your reading reminder.";
+    updateReminderControls();
+    return;
+  }
+  const supportError = reminderPushSupportError();
+  if (supportError) {
+    elements.reminderStatus.textContent = supportError;
+    updateReminderControls();
+    return;
+  }
+
+  try {
+    const registration = await readyPushRegistration();
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription) {
+      const { data, error } = await supabase.from("push_subscriptions")
+        .select("enabled")
+        .eq("user_id", state.userId)
+        .eq("endpoint", subscription.endpoint)
+        .maybeSingle();
+      if (error) throw error;
+      state.reminderEnabled = Boolean(data?.enabled);
+    }
+
+    if (!VAPID_PUBLIC_KEY.trim()) {
+      elements.reminderStatus.textContent = "Push reminders are not configured yet. Add the public VAPID key in supabase-config.js.";
+    } else if (Notification.permission === "denied") {
+      elements.reminderStatus.textContent = "Notifications are blocked for this site. Allow them in browser settings to receive reminders.";
+    } else {
+      elements.reminderStatus.textContent = state.reminderEnabled
+        ? "The daily reading reminder is enabled for this browser."
+        : "No daily reading reminder is enabled for this browser.";
+    }
+  } catch (error) {
+    elements.reminderStatus.textContent = `Could not load reminder settings: ${error.message}`;
+  }
+  updateReminderControls();
+}
+
+async function enableReadingReminder() {
+  if (!state.userId) throw new Error("Sign in to enable a reading reminder.");
+  if (!VAPID_PUBLIC_KEY.trim()) throw new Error("Push reminders are not configured yet. Add the public VAPID key in supabase-config.js.");
+  const supportError = reminderPushSupportError();
+  if (supportError) throw new Error(supportError);
+  if (Notification.permission === "denied") {
+    throw new Error("Notifications are blocked for this site. Allow them in browser settings.");
+  }
+  if (Notification.permission === "default" && await Notification.requestPermission() !== "granted") {
+    throw new Error("Notification permission was not granted.");
+  }
+
+  const registration = await readyPushRegistration();
+  let subscription = await registration.pushManager.getSubscription();
+  if (!subscription) {
+    try {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: decodeVapidPublicKey(VAPID_PUBLIC_KEY),
+      });
+    } catch (error) {
+      throw new Error(`Could not subscribe to Web Push. On iOS, add this app to your Home Screen and open it there. ${error.message}`);
+    }
+  }
+  const keys = subscription.toJSON().keys;
+  if (!keys?.p256dh || !keys.auth) throw new Error("The browser returned an incomplete push subscription.");
+  const { error } = await supabase.from("push_subscriptions").upsert({
+    user_id: state.userId,
+    endpoint: subscription.endpoint,
+    p256dh: keys.p256dh,
+    auth: keys.auth,
+    enabled: true,
+  }, { onConflict: "endpoint" });
+  if (error) throw error;
+  state.reminderEnabled = true;
+  elements.reminderStatus.textContent = "Daily reading reminder enabled for this browser.";
+}
+
+async function disableReadingReminder() {
+  if (!state.userId) throw new Error("Sign in to update your reading reminder.");
+  const registration = await readyPushRegistration();
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription) {
+    state.reminderEnabled = false;
+    elements.reminderStatus.textContent = "This browser has no active push subscription.";
+    return;
+  }
+  const { error } = await supabase.from("push_subscriptions")
+    .update({ enabled: false })
+    .eq("user_id", state.userId)
+    .eq("endpoint", subscription.endpoint);
+  if (error) throw error;
+  state.reminderEnabled = false;
+  await subscription.unsubscribe();
+  elements.reminderStatus.textContent = "Daily reading reminder disabled for this browser.";
+}
+
 async function showSession(session) {
   const authenticated = Boolean(session?.user);
   elements.authPanel.hidden = authenticated;
@@ -4125,6 +4399,7 @@ async function showSession(session) {
     loadAccountProfile(session.user),
     loadManagedReaderProfiles(),
     loadRegisteredReadingPartners(),
+    loadReadingReminderSettings(),
   ];
   if (state.activeView === "stats") requests.push(loadReadingStatistics());
   await Promise.all(requests);
@@ -4433,6 +4708,9 @@ function clearSignedOutState() {
   elements.accountName.value = "";
   elements.accountEmail.textContent = "";
   elements.accountMessage.textContent = "";
+  state.reminderEnabled = false;
+  elements.reminderStatus.textContent = "Sign in to manage your reading reminder.";
+  updateReminderControls();
   elements.libraryGreeting.textContent = "Good morning, reader.";
   state.selectedBookPlanBooks = [];
   state.editorSelection = null;
@@ -4458,6 +4736,7 @@ function clearSignedOutState() {
   elements.completedPlansEmpty.textContent = "Sign in to load completed reading plans.";
   elements.completedPlansList.replaceChildren();
   elements.statsSummary.replaceChildren();
+  elements.statsHeatmap?.replaceChildren();
   elements.statsTestamentProgress.replaceChildren();
   elements.statsBookList.replaceChildren();
   elements.statsStatus.hidden = true;
