@@ -83,34 +83,60 @@ Rules:
 - Preserve verse numbers at the beginning of paragraphs exactly, such as 5:10 or 3:17 or 5..
 - Preserve paragraph structure and handwritten text faithfully. Do not invent missing text.`;
 
-    const model = Deno.env.get("GEMINI_MODEL") || "gemini-2.0-flash";
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [
-            { text: prompt },
-            { inlineData: inlineImage },
-          ] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.1,
+    const models = [...new Set([
+      Deno.env.get("GEMINI_MODEL") || "gemini-3.8-flash",
+      Deno.env.get("GEMINI_BACKUP_MODEL") || "gemini-3.6-flash",
+    ])];
+    let parsedNotes: unknown[] | null = null;
+    const failures: string[] = [];
+    for (const model of models) {
+      try {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [
+                { text: prompt },
+                { inlineData: inlineImage },
+              ] }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                temperature: 0.1,
+              },
+            }),
           },
-        }),
-      },
-    );
-    if (!response.ok) {
-      const detail = await response.text();
-      throw new Error(`Gemini transcription failed: ${detail.slice(0, 500)}`);
+        );
+        if (!response.ok) {
+          const detail = await response.text();
+          throw new Error(`Gemini returned ${response.status}: ${detail.slice(0, 500)}`);
+        }
+        const payload = await response.json();
+        const text = payload.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || "").join("") || "";
+        const parsed: unknown = JSON.parse(text);
+        if (
+          !parsed
+          || typeof parsed !== "object"
+          || !("notes" in parsed)
+          || !Array.isArray(parsed.notes)
+        ) {
+          throw new Error("Gemini returned an invalid transcription.");
+        }
+        parsedNotes = parsed.notes;
+        break;
+      } catch (error) {
+        failures.push(`${model}: ${error instanceof Error ? error.message : "Unknown error."}`);
+      }
     }
-    const payload = await response.json();
-    const text = payload.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || "").join("") || "";
-    const parsed = JSON.parse(text);
-    if (!Array.isArray(parsed.notes)) throw new Error("Gemini returned an invalid transcription.");
+    if (!parsedNotes) {
+      throw new Error(`Transcription failed with all configured Gemini models. ${failures.join(" | ")}`);
+    }
 
-    const notes = parsed.notes.map((note: Record<string, unknown>) => {
+    const notes = parsedNotes.map((value) => {
+      const note = value && typeof value === "object" && !Array.isArray(value)
+        ? value as Record<string, unknown>
+        : {};
       const identifier = typeof note.identifier === "string"
         ? note.identifier.trim().toUpperCase()
         : "";
