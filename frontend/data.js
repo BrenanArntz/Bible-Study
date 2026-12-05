@@ -279,30 +279,22 @@ async function putContent(path, content) {
   if (!data) throw new Error("Note not found or you do not have permission to edit it.");
 }
 
-async function transcribeImage(storagePath, imagePayload = null) {
+async function transcribeImage(storagePath) {
   const { data, error } = await supabase.functions.invoke("transcribe-image", {
-    body: imagePayload
-      ? { imageBase64: imagePayload.base64, contentType: imagePayload.contentType }
-      : { imagePath: storagePath },
+    body: { imagePath: storagePath },
   });
   if (error) {
-    if (error.context?.status === 503) return localOcr(storagePath, imagePayload);
+    if (error.context?.status === 503) return localOcr(storagePath);
     return fail(error, "Image transcription failed");
   }
   if (!Array.isArray(data?.notes)) throw new Error("Transcription returned an invalid response.");
   return data;
 }
 
-async function localOcr(storagePath, imagePayload = null) {
-  let image;
-  if (imagePayload) {
-    const bytes = Uint8Array.from(atob(imagePayload.base64), (character) => character.charCodeAt(0));
-    image = new Blob([bytes], { type: imagePayload.contentType || "image/jpeg" });
-  } else {
-    const downloaded = await supabase.storage.from("study-images").download(storagePath);
-    if (downloaded.error) return fail(downloaded.error, "Could not load image for browser OCR");
-    image = downloaded.data;
-  }
+async function localOcr(storagePath) {
+  const downloaded = await supabase.storage.from("study-images").download(storagePath);
+  if (downloaded.error) return fail(downloaded.error, "Could not load image for browser OCR");
+  const image = downloaded.data;
   let tesseract;
   try {
     tesseract = await import("https://esm.sh/tesseract.js@6");
@@ -367,13 +359,12 @@ async function prepareTranscriptionImage(file) {
 
 async function transcribeUploadedImage(file) {
   const transcriptionFile = await prepareTranscriptionImage(file);
-  const base64 = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).replace(/^data:[^;]+;base64,/i, ""));
-    reader.onerror = () => reject(new Error("Could not prepare the image for transcription."));
-    reader.readAsDataURL(transcriptionFile);
-  });
-  return await transcribeImage(null, { base64, contentType: "image/jpeg" });
+  const { storagePath } = await uploadImage(transcriptionFile);
+  try {
+    return await transcribeImage(storagePath);
+  } finally {
+    await storageDelete([storagePath]);
+  }
 }
 
 function makeTitle(identifier, title, reference, fallback) {
