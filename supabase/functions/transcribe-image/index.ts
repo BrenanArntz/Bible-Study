@@ -13,6 +13,23 @@ Deno.serve(async (request) => {
 
   try {
     const body = await request.json();
+    const authorization = request.headers.get("Authorization");
+    if (!authorization) return new Response(JSON.stringify({ detail: "Sign in before transcribing an image." }), {
+      status: 401,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_ANON_KEY")!,
+      { global: { headers: { Authorization: authorization } } },
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) return new Response(JSON.stringify({ detail: "Your session is no longer valid. Sign in again." }), {
+      status: 401,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+
     const geminiKey = Deno.env.get("GEMINI_API_KEY");
     if (!geminiKey) return new Response(JSON.stringify({ detail: "Gemini transcription is not configured." }), {
       status: 503,
@@ -25,11 +42,12 @@ Deno.serve(async (request) => {
         mimeType: typeof body.contentType === "string" ? body.contentType : "image/jpeg",
         data: body.imageBase64,
       };
-    } else if (typeof body.imagePath === "string") {
-      const supabase = createClient(
-        Deno.env.get("SUPABASE_URL")!,
-        Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-      );
+    } else if (
+      typeof body.imagePath === "string"
+      && body.imagePath.startsWith(`${user.id}/`)
+      && !body.imagePath.includes("..")
+      && body.imagePath.length <= 300
+    ) {
       const downloaded = await supabase.storage.from("study-images").download(body.imagePath);
       if (downloaded.error) throw new Error(downloaded.error.message);
       const bytes = new Uint8Array(await downloaded.data.arrayBuffer());
@@ -41,6 +59,11 @@ Deno.serve(async (request) => {
         mimeType: downloaded.data.type || "image/jpeg",
         data: btoa(binary),
       };
+    } else if (typeof body.imagePath === "string") {
+      return new Response(JSON.stringify({ detail: "Invalid image path." }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
     if (!inlineImage) throw new Error("Provide imageBase64 or imagePath.");
 
