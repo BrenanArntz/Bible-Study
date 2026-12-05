@@ -36,7 +36,7 @@ self.addEventListener("push", (event) => {
     payload = {};
   }
   const title = typeof payload.title === "string" ? payload.title : "Scripture Study";
-  const body = typeof payload.body === "string" ? payload.body : "You haven't logged today's reading yet.";
+  const body = typeof payload.body === "string" ? payload.body : "No chapter has been logged for the selected date yet.";
   const url = typeof payload.url === "string" ? payload.url : "./index.html#today";
   event.waitUntil(self.registration.showNotification(title, {
     body,

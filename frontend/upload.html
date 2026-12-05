@@ -71,5 +71,17 @@
         </form>
       </section>
     </main>
+
+    <dialog class="upload-review-dialog" id="upload-review-dialog" aria-labelledby="upload-review-title">
+      <form class="upload-review-form" id="upload-review-form">
+        <h2 id="upload-review-title">Review automatic categorization</h2>
+        <p class="upload-review-intro">Some pages could not be categorized confidently. Choose a category and correct the generated title when needed.</p>
+        <div class="upload-review-items" id="upload-review-items"></div>
+        <div class="upload-review-actions">
+          <button class="button upload-source-secondary" id="upload-review-cancel" type="button">Cancel</button>
+          <button class="button button-primary" id="upload-review-confirm" type="submit">Upload with choices</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

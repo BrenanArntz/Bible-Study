@@ -194,8 +194,8 @@ code { color: var(--accent); font-size: .95em; }
 .reminder-status { margin: 12px 0 0; line-height: 1.5; }
 .panel-icon { color: var(--accent); font-size: 20px; }
 .today-plan-card { max-width: 860px; padding: 24px; }
-.today-reading-status { display: flex; align-items: center; gap: 8px; margin-left: 8px; color: var(--muted); font-size: 11px; white-space: nowrap; }
-.today-reading-status-icon { display: grid; width: 21px; height: 21px; flex: none; place-items: center; border: 1px solid var(--border); border-radius: 50%; color: var(--quiet); font-size: 13px; font-weight: 700; }
+.today-reading-status { display: flex; min-height: 44px; align-items: center; gap: 10px; margin-left: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(19, 25, 35, .72); color: var(--muted); font-size: 15px; font-weight: 700; line-height: 1.25; white-space: nowrap; }
+.today-reading-status-icon { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border: 1px solid var(--border); border-radius: 50%; color: var(--quiet); font-size: 17px; font-weight: 700; }
 .today-reading-status[data-read="true"] { color: var(--green); }
 .today-reading-status[data-read="false"] { color: var(--danger); }
 .today-reading-status[data-read="true"] .today-reading-status-icon { border-color: rgba(129, 182, 155, .55); background: rgba(129, 182, 155, .1); color: var(--green); }
@@ -509,6 +509,17 @@ code { color: var(--accent); font-size: .95em; }
 .upload-back { display: inline-flex; margin-bottom: 20px; color: var(--muted); font-size: 12px; text-decoration: none; }
 .upload-back:hover { color: var(--text); }
 .upload-limit { margin: -8px 0 0; color: var(--quiet); font-size: 11px; }
+.upload-review-dialog { width: min(calc(100% - 32px), 620px); max-height: calc(100vh - 32px); border: 1px solid var(--border); border-radius: 16px; padding: 0; background: var(--surface-raised); color: var(--text); }
+.upload-review-dialog::backdrop { background: rgba(7, 10, 15, .78); }
+.upload-review-form { display: grid; gap: 16px; padding: clamp(18px, 5vw, 28px); }
+.upload-review-form h2 { margin: 0; }
+.upload-review-intro { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.upload-review-items { display: grid; gap: 14px; max-height: 55vh; overflow-y: auto; }
+.upload-review-item { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.upload-review-item label { display: grid; gap: 7px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.upload-review-item select,
+.upload-review-item input { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: #131923; color: var(--text); }
+.upload-review-actions { display: flex; justify-content: flex-end; gap: 9px; }
 
 /* --- Responsive layout: small desktop screens --- */
 @media (max-width: 1120px) {
@@ -537,7 +548,7 @@ code { color: var(--accent); font-size: .95em; }
   .vault-status .account-nav-link { font-size: 10px; }
   .app-shell { gap: 30px; padding: 27px 16px 48px; }
   .page-heading { align-items: flex-start; }
-  .today-reading-status { margin: 8px 0 0 auto; }
+  .today-reading-status { margin: 8px 0 0 auto; white-space: normal; }
   .testament-progress, .stats-book-list { grid-template-columns: 1fr; }
   .stats-books-section .section-heading { align-items: flex-start; flex-direction: column; }
   .book-plan-form { grid-template-columns: 1fr; }

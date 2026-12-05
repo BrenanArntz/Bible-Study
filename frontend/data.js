@@ -425,7 +425,7 @@ async function appendUpload(path, content, filename, markdown) {
   await putContent(path, `${content.trimEnd()}\n\n${addition}\n`);
 }
 
-async function createFromUpload(file, targetPath, continuationPath) {
+async function createFromUpload(file, targetPath, continuationPath, overrides = {}) {
   const { filename, storagePath } = await uploadImage(file);
   let writeStarted = false;
   try {
@@ -448,7 +448,9 @@ async function createFromUpload(file, targetPath, continuationPath) {
       const identifier = NOTE_IDENTIFIER_FULL_PATTERN.test(suppliedIdentifier)
         ? suppliedIdentifier.toUpperCase()
         : textIdentifier.toUpperCase();
-      const category = identifier.startsWith("CH")
+      const category = NOTE_CATEGORIES.includes(overrides.category)
+        ? overrides.category
+        : identifier.startsWith("CH")
         ? "church-history"
         : identifier.startsWith("E")
           ? "exegesis"
@@ -457,13 +459,15 @@ async function createFromUpload(file, targetPath, continuationPath) {
             : NOTE_CATEGORIES.includes(segment.category)
               ? segment.category
               : "topics";
-      const title = makeTitle(identifier, segment.title, segment.reference, file.name.replace(/\.[^.]+$/, ""));
+      const title = overrides.title
+        ? overrides.title.trim().slice(0, 200)
+        : makeTitle(identifier, segment.title, segment.reference, file.name.replace(/\.[^.]+$/, ""));
       let path = targetPath;
       if (!path && identifier) {
         path = existing.find((note) => note.category === category && note.identifier === identifier)?.path
           || [...grouped.values()].find((note) => note.category === category && note.identifier === identifier)?.path;
       }
-      if (!path && !identifier && continuationPath) {
+      if (!path && !identifier && continuationPath && !overrides.title) {
         path = continuationPath;
       }
       if (!path) {
@@ -517,8 +521,57 @@ async function createFromUpload(file, targetPath, continuationPath) {
   }
 }
 
+async function previewUploadedFile(file) {
+  const transcription = await transcribeUploadedImage(file);
+  const segment = transcription.notes?.find((note) => note && typeof note === "object")
+    || {
+      transcription: "",
+      category: "topics",
+      identifier: "",
+      title: "",
+      date: "",
+      reference: "",
+    };
+  const markdown = typeof segment.transcription === "string" ? segment.transcription.trim() : "";
+  const suppliedIdentifier = String(segment.identifier || "");
+  const textIdentifier = markdown.match(NOTE_IDENTIFIER_PATTERN)?.[1] || "";
+  const identifier = NOTE_IDENTIFIER_FULL_PATTERN.test(suppliedIdentifier)
+    ? suppliedIdentifier.toUpperCase()
+    : textIdentifier.toUpperCase();
+  const category = identifier.startsWith("CH")
+    ? "church-history"
+    : identifier.startsWith("E")
+      ? "exegesis"
+      : identifier.startsWith("T")
+        ? "topics"
+        : NOTE_CATEGORIES.includes(segment.category)
+          ? segment.category
+          : "topics";
+  const suggestedTitle = makeTitle(
+    identifier,
+    segment.title,
+    segment.reference,
+    file.name.replace(/\.[^.]+$/, ""),
+  );
+  const needsReview = !identifier;
+  return {
+    original_filename: file.name,
+    category,
+    suggested_title: suggestedTitle,
+    identifier,
+    needs_review: needsReview,
+  };
+}
+
 async function uploadBatch(formData) {
   const files = formData.getAll("files").filter((file) => file instanceof File);
+  if (formData.get("preview") === "true") {
+    if (!files.length) throw new Error("Choose at least one image.");
+    if (files.length > 20) throw new Error("Upload 20 images or fewer at a time.");
+    const items = [];
+    for (const file of files) items.push(await previewUploadedFile(file));
+    return { items };
+  }
   const targetPath = formData.get("target_note") ? safePath(formData.get("target_note")) : null;
   if (!files.length) throw new Error("Choose at least one image.");
   if (files.length > 20) throw new Error("Upload 20 images or fewer at a time.");
@@ -526,8 +579,13 @@ async function uploadBatch(formData) {
   const items = [];
   const initialContinuationPath = formData.get("continuation_note");
   let continuationPath = initialContinuationPath ? safePath(initialContinuationPath) : null;
+  const manualCategory = String(formData.get("manual_category") || "");
+  const manualTitle = String(formData.get("manual_title") || "");
   for (const file of files) {
-    const result = await createFromUpload(file, targetPath, continuationPath);
+    const result = await createFromUpload(file, targetPath, continuationPath, {
+      category: NOTE_CATEGORIES.includes(manualCategory) ? manualCategory : "",
+      title: manualTitle,
+    });
     items.push(result);
     if (!targetPath) {
       const latestPath = result.note_paths.at(-1) || result.note_path;

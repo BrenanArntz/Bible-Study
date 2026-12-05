@@ -141,6 +141,7 @@ const elements = {
   deleteButton: document.querySelector("#delete-button"),
   refreshButton: document.querySelector("#refresh-button"),
   todayRefreshButton: document.querySelector("#today-refresh-button"),
+  todayTitle: document.querySelector("#today-title"),
   todayDate: document.querySelector("#today-date"),
   todayReadingStatus: document.querySelector("#today-reading-status"),
   todayReadingStatusIcon: document.querySelector("#today-reading-status-icon"),
@@ -212,6 +213,7 @@ const elements = {
   taskSettingsList: document.querySelector("#task-settings-list"),
   todayTaskList: document.querySelector("#today-task-list"),
   todayTasksEmpty: document.querySelector("#today-tasks-empty"),
+  todayTasksTitle: document.querySelector("#today-tasks-title"),
   bookPlanSettingsButton: document.querySelector("#book-plan-settings-button"),
   bookPlanSettings: document.querySelector("#book-plan-settings"),
   bookPlanForm: document.querySelector("#book-plan-form"),
@@ -1754,6 +1756,10 @@ function getSelectedScheduleDate() {
   return (elements.scheduleDate?.value || dateKeyInNewYork()).trim();
 }
 
+function isTodayDate(dateValue) {
+  return dateValue === dateKeyInNewYork();
+}
+
 function setSelectedScheduleDate(date) {
   const value = date || dateKeyInNewYork();
   if (elements.scheduleDate) elements.scheduleDate.value = value;
@@ -1762,14 +1768,18 @@ function setSelectedScheduleDate(date) {
 async function loadReadingPlan() {
   const dateValue = getSelectedScheduleDate();
   const date = new Date(`${dateValue}T12:00:00Z`);
-  elements.todayDate.textContent = new Intl.DateTimeFormat(undefined, {
+  const fullDate = new Intl.DateTimeFormat(undefined, {
     timeZone: "America/New_York",
     weekday: "long",
     month: "long",
     day: "numeric",
     year: "numeric",
   }).format(date);
-  const todayReadingStatusRequest = loadTodayReadingStatus();
+  const isToday = isTodayDate(dateValue);
+  elements.todayTitle.textContent = isToday ? "Today" : formatDate(dateValue);
+  elements.todayDate.textContent = isToday ? `Daily Study · ${fullDate}` : "Daily Study";
+  elements.todayTasksTitle.textContent = isToday ? "Today's tasks" : `Tasks for ${formatDate(dateValue)}`;
+  const todayReadingStatusRequest = loadTodayReadingStatus(dateValue);
   try {
     await loadRecurringTasks(dateValue);
   } catch (error) {
@@ -1781,21 +1791,26 @@ async function loadReadingPlan() {
   await Promise.all([todayReadingStatusRequest, loadReadingLogs(dateValue)]);
 }
 
-async function loadTodayReadingStatus() {
+async function loadTodayReadingStatus(dateValue = getSelectedScheduleDate()) {
   try {
-    const status = await requestJson(`/api/reading-status?date=${dateKeyInNewYork()}`);
+    const status = await requestJson(`/api/reading-status?date=${encodeURIComponent(dateValue)}`);
     elements.todayReadingStatus.dataset.read = String(status.has_read);
     elements.todayReadingStatus.dataset.error = "false";
     elements.todayReadingStatus.setAttribute("aria-busy", "false");
     elements.todayReadingStatusIcon.textContent = status.has_read ? "✔️" : "❌";
+    const isToday = isTodayDate(dateValue);
     elements.todayReadingStatusText.textContent = status.has_read
-      ? "At least one chapter read today"
-      : "No chapter logged today";
+      ? isToday
+        ? "At least one chapter read today"
+        : `At least one chapter read on ${formatDate(dateValue)}`
+      : isToday
+        ? "No chapter logged today"
+        : `No chapter logged on ${formatDate(dateValue)}`;
   } catch (error) {
     elements.todayReadingStatus.dataset.error = "true";
     elements.todayReadingStatus.setAttribute("aria-busy", "false");
     elements.todayReadingStatusIcon.textContent = "!";
-    elements.todayReadingStatusText.textContent = `Could not check today's reading: ${error.message}`;
+    elements.todayReadingStatusText.textContent = `Could not check the selected date: ${error.message}`;
   }
 }
 
@@ -1941,14 +1956,16 @@ const taskTypeLabels = {
 
 async function loadRecurringTasks(dateValue = getSelectedScheduleDate()) {
   const payload = await requestJson(`/api/tasks?date=${dateValue}`);
-  renderTodayTasks(payload.items || []);
+  renderTodayTasks(payload.items || [], dateValue);
   renderTaskSettings(payload.tasks || []);
 }
 
-function renderTodayTasks(items) {
+function renderTodayTasks(items, dateValue = getSelectedScheduleDate()) {
   elements.todayTaskList.replaceChildren();
   elements.todayTasksEmpty.hidden = items.length > 0;
-  elements.todayTasksEmpty.textContent = "No recurring tasks scheduled for today. Use Task settings to set up a routine.";
+  elements.todayTasksEmpty.textContent = isTodayDate(dateValue)
+    ? "No recurring tasks scheduled for today. Use Task settings to set up a routine."
+    : `No recurring tasks scheduled for ${formatDate(dateValue)}. Use Task settings to set up a routine.`;
   items.forEach((task, index) => {
     const row = document.createElement("li");
     row.className = "reading-item";
@@ -2170,7 +2187,7 @@ function renderBookReadingPlans(plans, date, overdueReadings = [], completedPlan
   elements.bookPlanTodayEmpty.textContent = plans.length
     ? `No readings scheduled for ${formatDate(date)}.`
     : completedPlans.length
-      ? "All book reading plans are complete. View them in the archive below on the Today tab."
+      ? "All book reading plans are complete. View them in the archive below on the Daily Study tab."
       : "No book reading plans yet. Use Book plan settings to create one.";
 
   const next = plans.filter((plan) => plan.status === "active")
@@ -2233,7 +2250,7 @@ function renderBookReadingPlans(plans, date, overdueReadings = [], completedPlan
 function renderBookPlanSettings(plans) {
   elements.bookPlanList.replaceChildren();
   elements.bookPlansEmpty.hidden = plans.length > 0;
-  elements.bookPlansEmpty.textContent = "No active or paused book reading plans. Create one here, or view archived plans in the archive below on the Today tab.";
+  elements.bookPlansEmpty.textContent = "No active or paused book reading plans. Create one here, or view archived plans in the archive below on the Daily Study tab.";
   plans.forEach((plan) => {
     const canManage = canManageBookPlan(plan);
     const row = document.createElement("li");
@@ -3646,7 +3663,7 @@ function renderReadingStatistics(stats, answeredPrayerTotal = null) {
   appendStatCard(
     "CHAPTERS COVERED",
     `${stats.unique_chapters_read.toLocaleString()} / ${stats.total_chapters.toLocaleString()}`,
-    "Distinct chapters logged or checked off in Today",
+    "Distinct chapters logged or checked off in Daily Study",
   );
   appendStatCard("BOOKS COMPLETED", `${stats.completed_books} / ${stats.books.length}`, "Every chapter read at least once");
   appendStatCard("READING DAYS", stats.reading_days.toLocaleString(), "Days with at least one chapter read");

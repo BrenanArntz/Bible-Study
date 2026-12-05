@@ -51,11 +51,13 @@ Return only JSON using this exact schema:
 
 Rules:
 - Look at the top corner for an identifier. E### means exegesis, T### means topics, and CH### means church-history. Return identifier exactly as E###, T###, or CH###. Return identifier "" if no tag is present.
+- If a page contains multiple notes with multiple identifiers, separate each note into a separate object in the notes array.
+- If a page contains only one note, return exactly one object in the notes array.
+- If multiple uploaded photos have the same identifier, combine their transcriptions into the same note for that identifier; do not create a separate note object for the same identifier.
 - Extract a top-center passage or heading, for example "Acts 11", "Acts 23", or a topic/church-history heading, into title and reference. reference should be the passage/subject reference.
 - Normalize dates in the page to YYYY-MM-DD. For example 3/8/26 becomes 2026-03-08.
 - Transcribe mixed English and Greek/Hebrew words exactly, including words such as διασπείρω.
-- Preserve verse numbers at the beginning of paragraphs exactly, such as 27-30, 19, 5, 6, or 3.
-- For a non-continuation page with no explicit heading, generate a concise descriptive title of 3–6 words.
+- Preserve verse numbers at the beginning of paragraphs exactly, such as 5:10 or 3:17 or 5..
 - Preserve paragraph structure and handwritten text faithfully. Do not invent missing text.`;
 
     const model = Deno.env.get("GEMINI_MODEL") || "gemini-2.0-flash";
