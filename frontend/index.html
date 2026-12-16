@@ -525,13 +525,12 @@
               <input id="prayer-edit-id" type="hidden">
               <label>Title<input id="prayer-title" maxlength="160" required placeholder="What are you praying for?"></label>
               <label>Request notes<textarea id="prayer-details" rows="3" placeholder="Add context or details"></textarea></label>
-              <label>Category
-                <select id="prayer-category" required>
-                  <option value="General">General</option>
-                  <option value="__new_category__">Create a new category…</option>
-                </select>
-              </label>
-              <label id="prayer-new-category-field" hidden>New category name<input id="prayer-new-category" maxlength="60" placeholder="Category name"></label>
+              <fieldset id="prayer-category-selection" class="prayer-category-selection">
+                <legend>Categories (select all that apply)</legend>
+                <div id="prayer-category-options" class="prayer-category-options" role="group" aria-label="Choose prayer categories"></div>
+                <button class="button button-quiet" id="prayer-new-category-toggle" type="button" aria-expanded="false" aria-controls="prayer-new-category-field">Create a new category</button>
+                <label id="prayer-new-category-field" hidden>New category name<input id="prayer-new-category" maxlength="60" placeholder="Category name"></label>
+              </fieldset>
               <label>Scripture reference (optional)<input id="prayer-scripture-ref" maxlength="100" placeholder="Philippians 4:6-7"></label>
               <div id="prayer-share-users-field" class="prayer-share-users-field">
                 <span>Share with registered accounts</span>
@@ -584,6 +583,11 @@
           <div id="active-prayer-list" class="active-prayer-list" aria-live="polite"></div>
           <details class="panel-card prayer-archive">
             <summary><span>Prayer Archive</span><span class="prayer-archive-count" id="prayer-archive-count"></span></summary>
+            <label class="prayer-archive-filter" for="prayer-archive-conclusion-filter">Filter by conclusion
+              <select id="prayer-archive-conclusion-filter">
+                <option value="all">All conclusions</option>
+              </select>
+            </label>
             <p class="empty-state" id="prayer-archive-empty" hidden></p>
             <div id="prayer-archive-list" class="prayer-archive-list"></div>
           </details>
@@ -591,14 +595,33 @@
           <dialog id="prayer-answered-dialog" class="continue-plan-dialog prayer-answered-dialog">
             <form id="prayer-answered-form" class="continue-plan-form">
               <input id="prayer-answered-id" type="hidden">
-              <h3>God Answered</h3>
-              <p class="muted">Record the date and how God answered this prayer.</p>
-              <label for="prayer-answered-date">Date answered
+              <h3>Conclude Prayer</h3>
+              <p class="muted">Record when and how this prayer was concluded.</p>
+              <label for="prayer-answered-date">Date concluded
                 <input id="prayer-answered-date" type="date" required>
               </label>
-              <label for="prayer-answer-note">Answer / Praise Note
+              <label for="prayer-conclusion-type">How was it concluded?
+                <div class="prayer-conclusion-picker" id="prayer-conclusion-picker">
+                  <input id="prayer-conclusion-type" type="text" maxlength="160" autocomplete="off" aria-controls="prayer-conclusion-options" aria-expanded="false" aria-haspopup="listbox" placeholder="Type or choose a previous conclusion">
+                  <div id="prayer-conclusion-options" class="prayer-conclusion-options" role="listbox" aria-label="Previous conclusions" hidden></div>
+                </div>
+              </label>
+              <label for="prayer-answer-note">Explanation
                 <textarea id="prayer-answer-note" rows="4" placeholder="Share the answer or a note of praise"></textarea>
               </label>
+              <label class="prayer-related-toggle" for="prayer-start-related">
+                <input id="prayer-start-related" type="checkbox">
+                Start a related prayer
+              </label>
+              <div id="prayer-related-fields" class="prayer-related-fields" hidden>
+                <p class="muted">The new prayer will use this category and sharing, and link to this archived prayer.</p>
+                <label for="prayer-related-title">New prayer title
+                  <input id="prayer-related-title" type="text" maxlength="160" placeholder="What are you praying for now?">
+                </label>
+                <label for="prayer-related-details">Request notes
+                  <textarea id="prayer-related-details" rows="3" maxlength="8000" placeholder="Add context or details"></textarea>
+                </label>
+              </div>
               <p class="muted prayer-answer-message" id="prayer-answer-message" role="status" aria-live="polite"></p>
               <div class="continue-plan-actions">
                 <button type="submit" class="button button-primary" id="prayer-answer-submit">Move to archive</button>

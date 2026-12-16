@@ -43,6 +43,8 @@ const state = {
   registeredPartnerError: "",
   prayers: [],
   prayerCategories: [],
+  prayerSelectedCategories: ["General"],
+  prayerConclusionTypes: [],
   prayerRequestId: 0,
   reminderEnabled: false,
 };
@@ -69,7 +71,8 @@ const elements = {
   prayerFormTitle: document.querySelector("#prayer-form-title"),
   prayerTitle: document.querySelector("#prayer-title"),
   prayerDetails: document.querySelector("#prayer-details"),
-  prayerCategory: document.querySelector("#prayer-category"),
+  prayerCategoryOptions: document.querySelector("#prayer-category-options"),
+  prayerNewCategoryToggle: document.querySelector("#prayer-new-category-toggle"),
   prayerNewCategoryField: document.querySelector("#prayer-new-category-field"),
   prayerNewCategory: document.querySelector("#prayer-new-category"),
   prayerScriptureRef: document.querySelector("#prayer-scripture-ref"),
@@ -91,6 +94,7 @@ const elements = {
   prayersStatus: document.querySelector("#prayers-status"),
   activePrayerList: document.querySelector("#active-prayer-list"),
   prayerArchiveCount: document.querySelector("#prayer-archive-count"),
+  prayerArchiveConclusionFilter: document.querySelector("#prayer-archive-conclusion-filter"),
   prayerArchiveEmpty: document.querySelector("#prayer-archive-empty"),
   prayerArchiveList: document.querySelector("#prayer-archive-list"),
   prayerPassagePreview: document.querySelector("#prayer-passage-preview"),
@@ -101,7 +105,14 @@ const elements = {
   prayerAnsweredForm: document.querySelector("#prayer-answered-form"),
   prayerAnsweredId: document.querySelector("#prayer-answered-id"),
   prayerAnsweredDate: document.querySelector("#prayer-answered-date"),
+  prayerConclusionPicker: document.querySelector("#prayer-conclusion-picker"),
+  prayerConclusionType: document.querySelector("#prayer-conclusion-type"),
+  prayerConclusionOptions: document.querySelector("#prayer-conclusion-options"),
   prayerAnswerNote: document.querySelector("#prayer-answer-note"),
+  prayerStartRelated: document.querySelector("#prayer-start-related"),
+  prayerRelatedFields: document.querySelector("#prayer-related-fields"),
+  prayerRelatedTitle: document.querySelector("#prayer-related-title"),
+  prayerRelatedDetails: document.querySelector("#prayer-related-details"),
   prayerAnswerMessage: document.querySelector("#prayer-answer-message"),
   prayerAnswerSubmit: document.querySelector("#prayer-answer-submit"),
   prayerAnswerCancel: document.querySelector("#prayer-answer-cancel"),
@@ -3065,13 +3076,23 @@ function lastPrayedText(prayer) {
   return `Last prayed ${when} · Prayed ${prayer.pray_count || 0} ${prayer.pray_count === 1 ? "time" : "times"}`;
 }
 
+function prayerCategoryNames(prayer) {
+  const categories = Array.isArray(prayer.category_names)
+    ? prayer.category_names.map((name) => String(name || "").trim()).filter(Boolean)
+    : [];
+  const uniqueCategories = [...new Map(categories.map((name) => [name.toLocaleLowerCase(), name])).values()];
+  return uniqueCategories.length ? uniqueCategories : [prayer.category_name || "General"];
+}
+
 function createPrayerSummary(prayer, showRequestedDate = false) {
   const summary = document.createElement("div");
   summary.className = "prayer-meta";
-  const category = document.createElement("span");
-  category.className = "prayer-badge";
-  category.textContent = prayer.category_name || "General";
-  summary.append(category);
+  prayerCategoryNames(prayer).forEach((name) => {
+    const category = document.createElement("span");
+    category.className = "prayer-badge";
+    category.textContent = name;
+    summary.append(category);
+  });
   const sharedUserIds = Array.isArray(prayer.shared_with_user_ids) ? prayer.shared_with_user_ids : [];
   if (prayer.shared_with_email || sharedUserIds.length) {
     const shared = document.createElement("span");
@@ -3107,6 +3128,7 @@ function createPrayerCard(prayer, archived = false) {
   const card = document.createElement("article");
   card.className = archived ? "prayer-card prayer-archive-card" : "prayer-card";
   card.dataset.prayerId = prayer.id;
+  card.id = `prayer-${prayer.id}`;
   const heading = document.createElement("div");
   heading.className = "prayer-card-heading";
   const title = document.createElement("h3");
@@ -3134,6 +3156,12 @@ function createPrayerCard(prayer, archived = false) {
     const duration = daysBetween(prayer.created_at, prayer.answered_at);
     answered.textContent = `Answered ${formatDate(prayer.answered_at)} · Prayed for ${duration} ${duration === 1 ? "day" : "days"}`;
     card.append(answered);
+    if (prayer.conclusion_type) {
+      const conclusion = document.createElement("p");
+      conclusion.className = "prayer-conclusion";
+      conclusion.textContent = `Conclusion: ${prayer.conclusion_type}`;
+      card.append(conclusion);
+    }
     if (prayer.answer_note) {
       const praise = document.createElement("p");
       praise.className = "prayer-answer-note";
@@ -3146,6 +3174,30 @@ function createPrayerCard(prayer, archived = false) {
     prayed.textContent = lastPrayedText(prayer);
     card.append(prayed);
   }
+
+  const relatedPrayer = state.prayers.find((item) => item.id === prayer.related_prayer_id);
+  if (relatedPrayer) {
+    const relation = document.createElement("p");
+    relation.className = "prayer-related-link";
+    relation.append(document.createTextNode("Related to: "));
+    const link = document.createElement("button");
+    link.type = "button";
+    link.dataset.prayerRelatedId = relatedPrayer.id;
+    link.textContent = relatedPrayer.title;
+    relation.append(link);
+    card.append(relation);
+  }
+  state.prayers.filter((item) => item.related_prayer_id === prayer.id).forEach((item) => {
+    const relation = document.createElement("p");
+    relation.className = "prayer-related-link";
+    relation.append(document.createTextNode("Follow-up prayer: "));
+    const link = document.createElement("button");
+    link.type = "button";
+    link.dataset.prayerRelatedId = item.id;
+    link.textContent = item.title;
+    relation.append(link);
+    card.append(relation);
+  });
 
   if (Array.isArray(prayer.updates) && prayer.updates.length) {
     const updateHeading = document.createElement("h4");
@@ -3164,7 +3216,7 @@ function createPrayerCard(prayer, archived = false) {
     appendPrayerAction(actions, prayer.is_pinned ? "Unpin" : "Pin", "pin", prayer.id);
     appendPrayerAction(actions, "Edit", "edit", prayer.id);
     appendPrayerAction(actions, "Delete", "delete", prayer.id, "button button-danger");
-    appendPrayerAction(actions, "God Answered", "answered", prayer.id);
+    appendPrayerAction(actions, "Concluded", "answered", prayer.id);
   }
   card.append(actions);
   return card;
@@ -3172,25 +3224,85 @@ function createPrayerCard(prayer, archived = false) {
 
 function renderPrayerCategoryOptions() {
   const selectedFilter = elements.prayerFilterCategory.value || "all";
-  const selectedCategory = elements.prayerCategory.value || "General";
-  const categoryNames = [...new Set([
+  const categoryNames = [...new Map([
     "General",
     ...state.prayerCategories.map((category) => category.name),
-    ...state.prayers.map((prayer) => prayer.category_name).filter(Boolean),
-  ])].sort((left, right) => left.localeCompare(right));
-  elements.prayerCategory.replaceChildren(new Option("General", "General"));
-  categoryNames.filter((name) => name.toLowerCase() !== "general")
-    .forEach((name) => elements.prayerCategory.append(new Option(name, name)));
-  elements.prayerCategory.append(new Option("Create a new category…", "__new_category__"));
-  elements.prayerCategory.value = categoryNames.includes(selectedCategory) || selectedCategory === "General"
-    ? selectedCategory
-    : "General";
+    ...state.prayers.flatMap(prayerCategoryNames),
+  ].map((name) => [name.toLocaleLowerCase(), name])).values()]
+    .sort((left, right) => left.localeCompare(right));
+  const selectedCategories = new Set(state.prayerSelectedCategories.map((name) => name.toLocaleLowerCase()));
+  elements.prayerCategoryOptions.replaceChildren(...categoryNames.map((name) => {
+    const label = document.createElement("label");
+    label.className = "prayer-category-option";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.name = "prayer-categories";
+    checkbox.value = name;
+    checkbox.checked = selectedCategories.has(name.toLocaleLowerCase());
+    label.append(checkbox, document.createTextNode(name));
+    return label;
+  }));
+  state.prayerSelectedCategories = categoryNames.filter((name) => selectedCategories.has(name.toLocaleLowerCase()));
 
   elements.prayerFilterCategory.replaceChildren(new Option("All", "all"));
   categoryNames.forEach((name) => elements.prayerFilterCategory.append(new Option(name, `category:${name}`)));
   elements.prayerFilterCategory.append(new Option("Shared", "shared"), new Option("Pinned", "pinned"));
   elements.prayerFilterCategory.value = [...elements.prayerFilterCategory.options]
     .some((option) => option.value === selectedFilter) ? selectedFilter : "all";
+}
+
+function renderPrayerConclusionOptions() {
+  state.prayerConclusionTypes = [...new Set(state.prayers
+    .filter((prayer) => prayer.user_id === state.userId)
+    .map((prayer) => String(prayer.conclusion_type || "").trim())
+    .filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right));
+  elements.prayerConclusionOptions.replaceChildren();
+  elements.prayerConclusionOptions.hidden = true;
+  elements.prayerConclusionType.setAttribute("aria-expanded", "false");
+}
+
+function showPrayerConclusionOptions() {
+  const search = elements.prayerConclusionType.value.trim().toLocaleLowerCase();
+  const options = state.prayerConclusionTypes
+    .filter((conclusion) => !search || conclusion.toLocaleLowerCase().includes(search))
+    .map((conclusion) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "prayer-conclusion-option";
+      option.setAttribute("role", "option");
+      option.dataset.prayerConclusion = conclusion;
+      option.textContent = conclusion;
+      return option;
+    });
+  elements.prayerConclusionOptions.replaceChildren(...options);
+  elements.prayerConclusionOptions.hidden = options.length === 0;
+  elements.prayerConclusionType.setAttribute("aria-expanded", String(options.length > 0));
+}
+
+function hidePrayerConclusionOptions() {
+  elements.prayerConclusionOptions.hidden = true;
+  elements.prayerConclusionType.setAttribute("aria-expanded", "false");
+}
+
+function renderPrayerArchiveConclusionFilter(archived) {
+  const selectedFilter = elements.prayerArchiveConclusionFilter.value || "all";
+  const conclusionTypes = [...new Set(archived
+    .map((prayer) => String(prayer.conclusion_type || "").trim())
+    .filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right));
+  const options = [new Option("All conclusions", "all")];
+  if (archived.some((prayer) => !String(prayer.conclusion_type || "").trim())) {
+    options.push(new Option("No conclusion recorded", "none"));
+  }
+  conclusionTypes.forEach((conclusion) => options.push(
+    new Option(conclusion, `conclusion:${conclusion}`),
+  ));
+  elements.prayerArchiveConclusionFilter.replaceChildren(...options);
+  elements.prayerArchiveConclusionFilter.value = options.some((option) => option.value === selectedFilter)
+    ? selectedFilter
+    : "all";
+  elements.prayerArchiveConclusionFilter.disabled = archived.length === 0;
 }
 
 function renderPrayerShareOptions(selectedUserIds, canEdit) {
@@ -3268,17 +3380,27 @@ function renderPrayerList() {
   const active = state.prayers.filter((prayer) => prayer.status === "active");
   const archived = state.prayers.filter((prayer) => prayer.status === "answered")
     .sort((left, right) => String(right.answered_at || "").localeCompare(String(left.answered_at || "")));
+  renderPrayerArchiveConclusionFilter(archived);
+  const archiveFilter = elements.prayerArchiveConclusionFilter.value || "all";
+  const filteredArchived = archived.filter((prayer) => {
+    if (archiveFilter === "none") return !String(prayer.conclusion_type || "").trim();
+    if (archiveFilter.startsWith("conclusion:")) {
+      return String(prayer.conclusion_type || "").trim() === archiveFilter.slice("conclusion:".length);
+    }
+    return true;
+  });
   const filter = elements.prayerFilterCategory.value || "all";
   const search = elements.prayerSearch.value.trim().toLocaleLowerCase();
   const filtered = active.filter((prayer) => {
     if (filter === "pinned" && !prayer.is_pinned) return false;
     if (filter === "shared" && !prayer.shared_with_email && !prayer.shared_with_user_ids?.length) return false;
-    if (filter.startsWith("category:") && prayer.category_name !== filter.slice("category:".length)) return false;
+    if (filter.startsWith("category:") && !prayerCategoryNames(prayer)
+      .some((name) => name.toLocaleLowerCase() === filter.slice("category:".length).toLocaleLowerCase())) return false;
     if (search) {
       const haystack = [
         prayer.title,
         prayer.details,
-        prayer.category_name,
+        ...prayerCategoryNames(prayer),
         prayer.scripture_ref,
         ...(Array.isArray(prayer.updates) ? prayer.updates.map((update) => update.text) : []),
       ].join(" ").toLocaleLowerCase();
@@ -3308,8 +3430,17 @@ function renderPrayerList() {
     filtered.forEach((prayer) => elements.activePrayerList.append(createPrayerCard(prayer)));
   }
   elements.prayerArchiveList.replaceChildren();
-  archived.forEach((prayer) => elements.prayerArchiveList.append(createPrayerCard(prayer, true)));
-  elements.prayerArchiveCount.textContent = `${archived.length} ${archived.length === 1 ? "prayer" : "prayers"}`;
+  if (archived.length && !filteredArchived.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "No archived prayers match this conclusion.";
+    elements.prayerArchiveList.append(empty);
+  } else {
+    filteredArchived.forEach((prayer) => elements.prayerArchiveList.append(createPrayerCard(prayer, true)));
+  }
+  elements.prayerArchiveCount.textContent = archiveFilter === "all"
+    ? `${archived.length} ${archived.length === 1 ? "prayer" : "prayers"}`
+    : `${filteredArchived.length} of ${archived.length} prayers`;
   elements.prayerArchiveEmpty.hidden = archived.length > 0;
   elements.prayerArchiveEmpty.textContent = "Answered prayers will appear here.";
   renderPrayerCategoryOptions();
@@ -3329,7 +3460,7 @@ function renderPinnedPrayers() {
     const title = document.createElement("strong");
     title.textContent = prayer.title;
     const category = document.createElement("small");
-    category.textContent = prayer.category_name || "General";
+    category.textContent = prayerCategoryNames(prayer).join(" · ");
     details.append(title, category);
     row.append(details, appendPrayerAction(document.createElement("div"), "Prayed", "prayed", prayer.id, "button button-primary"));
     elements.pinnedPrayersList.append(row);
@@ -3364,6 +3495,8 @@ function resetPrayerForm() {
   elements.prayerSaveButton.textContent = "Save prayer";
   elements.prayerNewCategoryField.hidden = true;
   elements.prayerNewCategory.required = false;
+  elements.prayerNewCategoryToggle.setAttribute("aria-expanded", "false");
+  state.prayerSelectedCategories = ["General"];
   if (elements.prayerSharedEmail) elements.prayerSharedEmail.disabled = false;
   elements.prayerFormMessage.textContent = "";
   elements.prayerAddToggle.setAttribute("aria-expanded", "false");
@@ -3375,17 +3508,17 @@ function resetPrayerForm() {
 function editPrayer(prayer) {
   elements.prayerFormPanel.hidden = false;
   elements.prayerAddToggle.setAttribute("aria-expanded", "true");
+  elements.prayerNewCategoryField.hidden = true;
+  elements.prayerNewCategory.required = false;
+  elements.prayerNewCategoryToggle.setAttribute("aria-expanded", "false");
   elements.prayerEditId.value = prayer.id;
   elements.prayerForm.dataset.prayerOwnerUserId = prayer.user_id;
   elements.prayerFormTitle.textContent = "Edit prayer";
   elements.prayerSaveButton.textContent = "Save changes";
   elements.prayerTitle.value = prayer.title;
   elements.prayerDetails.value = prayer.details || "";
+  state.prayerSelectedCategories = prayerCategoryNames(prayer);
   renderPrayerCategoryOptions();
-  if (![...elements.prayerCategory.options].some((option) => option.value === prayer.category_name)) {
-    elements.prayerCategory.insertBefore(new Option(prayer.category_name, prayer.category_name), elements.prayerCategory.lastElementChild);
-  }
-  elements.prayerCategory.value = prayer.category_name || "General";
   elements.prayerScriptureRef.value = prayer.scripture_ref || "";
   if (elements.prayerSharedEmail) {
     elements.prayerSharedEmail.value = prayer.shared_with_email || "";
@@ -3404,7 +3537,7 @@ async function submitPrayerForm(event) {
     const requiredControls = [
       ["prayer title", elements.prayerTitle],
       ["request notes", elements.prayerDetails],
-      ["prayer category", elements.prayerCategory],
+      ["prayer category options", elements.prayerCategoryOptions],
       ["new category", elements.prayerNewCategory],
       ["Scripture reference", elements.prayerScriptureRef],
       ["prayer ID", elements.prayerEditId],
@@ -3416,15 +3549,19 @@ async function submitPrayerForm(event) {
     if (elements.prayerScriptureRef.value.trim() && !findBibleReference(elements.prayerScriptureRef.value.trim())) {
       throw new Error("Enter a valid Bible reference, such as Philippians 4:6-7.");
     }
-    let categoryName = elements.prayerCategory.value;
-    if (categoryName === "__new_category__") {
+    let categoryNames = [...elements.prayerCategoryOptions.querySelectorAll("input:checked")]
+      .map((checkbox) => checkbox.value);
+    if (!elements.prayerNewCategoryField.hidden) {
       const category = await requestJson("/api/prayer-categories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: elements.prayerNewCategory.value }),
       });
-      categoryName = category.name;
+      if (!categoryNames.some((name) => name.toLocaleLowerCase() === category.name.toLocaleLowerCase())) {
+        categoryNames.push(category.name);
+      }
     }
+    if (!categoryNames.length) throw new Error("Choose at least one prayer category.");
     const id = elements.prayerEditId.value;
     await requestJson(id ? `/api/prayers/${id}` : "/api/prayers", {
       method: id ? "PUT" : "POST",
@@ -3432,7 +3569,7 @@ async function submitPrayerForm(event) {
       body: JSON.stringify({
         title: elements.prayerTitle.value,
         details: elements.prayerDetails.value,
-        category_name: categoryName,
+        category_names: categoryNames,
         scripture_ref: elements.prayerScriptureRef.value,
         shared_with_user_ids: [...elements.prayerShareUsers.querySelectorAll("input:checked")]
           .map((checkbox) => checkbox.value),
@@ -3475,8 +3612,12 @@ async function performPrayerAction(action, prayerId) {
       showToast("Prayer deleted.");
     } else if (action === "answered") {
       elements.prayerAnsweredForm.reset();
+      elements.prayerRelatedFields.hidden = true;
+      elements.prayerRelatedTitle.required = false;
+      elements.prayerAnswerSubmit.textContent = "Move to archive";
       elements.prayerAnsweredId.value = prayerId;
       elements.prayerAnsweredDate.value = dateKeyInNewYork();
+      renderPrayerConclusionOptions();
       elements.prayerAnswerMessage.textContent = "";
       elements.prayerAnsweredDialog.showModal();
     } else if (action === "reopen") {
@@ -4153,15 +4294,21 @@ elements.prayerCategoriesToggle.addEventListener("click", () => {
   elements.prayerCategoriesToggle.setAttribute("aria-expanded", String(open));
   if (open) elements.prayerCategoryName.focus();
 });
-elements.prayerCategory.addEventListener("change", () => {
-  const creating = elements.prayerCategory.value === "__new_category__";
+elements.prayerCategoryOptions.addEventListener("change", () => {
+  state.prayerSelectedCategories = [...elements.prayerCategoryOptions.querySelectorAll("input:checked")]
+    .map((checkbox) => checkbox.value);
+});
+elements.prayerNewCategoryToggle.addEventListener("click", () => {
+  const creating = elements.prayerNewCategoryField.hidden;
   elements.prayerNewCategoryField.hidden = !creating;
   elements.prayerNewCategory.required = creating;
+  elements.prayerNewCategoryToggle.setAttribute("aria-expanded", String(creating));
   if (creating) elements.prayerNewCategory.focus();
 });
 elements.prayerForm.addEventListener("submit", submitPrayerForm);
 elements.prayerCancelEdit.addEventListener("click", resetPrayerForm);
 elements.prayerFilterCategory.addEventListener("change", renderPrayerList);
+elements.prayerArchiveConclusionFilter.addEventListener("change", renderPrayerList);
 elements.prayerSearch.addEventListener("input", renderPrayerList);
 elements.prayerSort.addEventListener("change", renderPrayerList);
 elements.prayerCategoryForm.addEventListener("submit", async (event) => {
@@ -4181,6 +4328,23 @@ elements.prayerCategoryForm.addEventListener("submit", async (event) => {
 });
 for (const list of [elements.activePrayerList, elements.prayerArchiveList, elements.pinnedPrayersList, elements.prayerCategoryList]) {
   list.addEventListener("click", (event) => {
+    const related = event.target instanceof Element ? event.target.closest("[data-prayer-related-id]") : null;
+    if (related) {
+      let target = document.getElementById(`prayer-${related.dataset.prayerRelatedId}`);
+      if (!target) {
+        elements.prayerArchiveConclusionFilter.value = "all";
+        elements.prayerFilterCategory.value = "all";
+        elements.prayerSearch.value = "";
+        renderPrayerList();
+        target = document.getElementById(`prayer-${related.dataset.prayerRelatedId}`);
+      }
+      if (target) {
+        const archive = target.closest(".prayer-archive");
+        if (archive instanceof HTMLDetailsElement) archive.open = true;
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
     const button = event.target instanceof Element ? event.target.closest("[data-prayer-action]") : null;
     if (button) performPrayerAction(button.dataset.prayerAction, button.dataset.prayerId);
   });
@@ -4196,27 +4360,62 @@ elements.prayerPassageClose.addEventListener("click", () => {
   state.prayerRequestId += 1;
   elements.prayerPassagePreview.hidden = true;
 });
+elements.prayerStartRelated.addEventListener("change", () => {
+  const enabled = elements.prayerStartRelated.checked;
+  elements.prayerRelatedFields.hidden = !enabled;
+  elements.prayerRelatedTitle.required = enabled;
+  elements.prayerAnswerSubmit.textContent = enabled
+    ? "Archive and start related prayer"
+    : "Move to archive";
+});
 elements.prayerAnsweredForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   elements.prayerAnswerSubmit.disabled = true;
   elements.prayerAnswerMessage.textContent = "Saving answered prayer…";
+  const startRelatedPrayer = elements.prayerStartRelated.checked;
   try {
     await requestJson(`/api/prayers/${elements.prayerAnsweredId.value}/answered`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         answered_at: elements.prayerAnsweredDate.value,
+        conclusion_type: elements.prayerConclusionType.value,
         answer_note: elements.prayerAnswerNote.value,
+        ...(startRelatedPrayer ? {
+          related_prayer: {
+            title: elements.prayerRelatedTitle.value,
+            details: elements.prayerRelatedDetails.value,
+          },
+        } : {}),
       }),
     });
     elements.prayerAnsweredDialog.close();
     await loadPrayers();
     await loadReadingStatisticsIfVisible();
-    showToast("Prayer moved to the archive.");
+    showToast(startRelatedPrayer ? "Prayer archived and related prayer started." : "Prayer moved to the archive.");
   } catch (error) {
     elements.prayerAnswerMessage.textContent = error.message;
   } finally {
     elements.prayerAnswerSubmit.disabled = false;
+  }
+});
+elements.prayerConclusionType.addEventListener("focus", showPrayerConclusionOptions);
+elements.prayerConclusionType.addEventListener("click", showPrayerConclusionOptions);
+elements.prayerConclusionType.addEventListener("input", showPrayerConclusionOptions);
+elements.prayerConclusionOptions.addEventListener("click", (event) => {
+  const option = event.target instanceof Element ? event.target.closest("[data-prayer-conclusion]") : null;
+  if (!option) return;
+  elements.prayerConclusionType.value = option.dataset.prayerConclusion;
+  hidePrayerConclusionOptions();
+});
+document.addEventListener("focusin", (event) => {
+  if (event.target instanceof Node && !elements.prayerConclusionPicker.contains(event.target)) {
+    hidePrayerConclusionOptions();
+  }
+});
+document.addEventListener("click", (event) => {
+  if (event.target instanceof Node && !elements.prayerConclusionPicker.contains(event.target)) {
+    hidePrayerConclusionOptions();
   }
 });
 elements.prayerAnswerCancel.addEventListener("click", () => elements.prayerAnsweredDialog.close());

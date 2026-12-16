@@ -1964,7 +1964,7 @@ async function deletePrayerCategory(id) {
 
 async function listPrayers() {
   const { data, error } = await supabase.from("prayers")
-    .select("id,user_id,owner_email,shared_with_email,shared_with_user_ids,category_name,title,details,scripture_ref,is_pinned,pray_count,last_prayed_at,updates,status,answered_at,answer_note,created_at")
+    .select("id,user_id,owner_email,shared_with_email,shared_with_user_ids,category_name,category_names,title,details,scripture_ref,is_pinned,pray_count,last_prayed_at,updates,status,answered_at,conclusion_type,answer_note,related_prayer_id,created_at")
     .order("created_at", { ascending: false });
   if (error) return fail(error, "Could not load prayers");
   return data || [];
@@ -1988,17 +1988,24 @@ async function savePrayer(payload, id = "") {
   const user = await currentUser();
   const title = String(payload.title || "").trim();
   const details = String(payload.details || "");
-  const categoryName = String(payload.category_name || "General").trim();
+  const rawCategoryNames = Array.isArray(payload.category_names)
+    ? payload.category_names
+    : [payload.category_name || "General"];
+  const categoryNames = rawCategoryNames.map((name) => String(name || "").trim());
+  const uniqueCategoryNames = [...new Map(categoryNames.map((name) => [name.toLocaleLowerCase(), name])).values()];
   const hasSharedEmail = Object.prototype.hasOwnProperty.call(payload, "shared_with_email");
   const sharedEmail = String(payload.shared_with_email || "").trim().toLowerCase();
   if (!title || title.length > 160) throw new Error("Enter a prayer title between 1 and 160 characters.");
   if (details.length > 8000) throw new Error("Prayer notes must be 8,000 characters or fewer.");
-  if (!categoryName || categoryName.length > 60) throw new Error("Choose a valid prayer category.");
+  if (!uniqueCategoryNames.length || uniqueCategoryNames.some((name) => !name || name.length > 60)) {
+    throw new Error("Choose one or more valid prayer categories.");
+  }
   if (hasSharedEmail && sharedEmail && !EMAIL_PATTERN.test(sharedEmail)) throw new Error("Enter a valid spouse email address.");
   const values = {
     title,
     details,
-    category_name: categoryName,
+    category_name: uniqueCategoryNames[0],
+    category_names: uniqueCategoryNames,
     scripture_ref: validateScriptureReference(payload.scripture_ref),
     shared_with_user_ids: [],
     is_pinned: Boolean(payload.is_pinned),
@@ -2022,7 +2029,7 @@ async function savePrayer(payload, id = "") {
     query = supabase.from("prayers").insert({ ...values, user_id: user.id, owner_email: user.email || null });
   }
   const { data, error } = await query
-    .select("id,user_id,owner_email,shared_with_email,shared_with_user_ids,category_name,title,details,scripture_ref,is_pinned,pray_count,last_prayed_at,updates,status,answered_at,answer_note,created_at")
+    .select("id,user_id,owner_email,shared_with_email,shared_with_user_ids,category_name,category_names,title,details,scripture_ref,is_pinned,pray_count,last_prayed_at,updates,status,answered_at,conclusion_type,answer_note,related_prayer_id,created_at")
     .single();
   if (error) return fail(error, "Could not save prayer");
   return data;
@@ -2070,11 +2077,30 @@ async function markPrayerAnswered(id, payload) {
   }
   const answerNote = String(payload.answer_note || "").trim();
   if (answerNote.length > 4000) throw new Error("Answer note must be 4,000 characters or fewer.");
+  const conclusionType = String(payload.conclusion_type || "").trim();
+  if (conclusionType.length > 160) throw new Error("Conclusion must be 160 characters or fewer.");
+  if (payload.related_prayer) {
+    const title = String(payload.related_prayer.title || "").trim();
+    const details = String(payload.related_prayer.details || "");
+    if (!title || title.length > 160) throw new Error("Enter a related prayer title between 1 and 160 characters.");
+    if (details.length > 8000) throw new Error("Related prayer notes must be 8,000 characters or fewer.");
+    const { data, error } = await supabase.rpc("conclude_prayer_with_related", {
+      p_prayer_id: id,
+      p_answered_at: payload.answered_at,
+      p_conclusion_type: conclusionType || null,
+      p_answer_note: answerNote || null,
+      p_related_title: title,
+      p_related_details: details,
+    });
+    if (error) return fail(error, "Could not archive prayer and start a related prayer");
+    return data;
+  }
   const { data, error } = await supabase.from("prayers").update({
     status: "answered",
     answered_at: payload.answered_at,
+    conclusion_type: conclusionType || null,
     answer_note: answerNote || null,
-  }).eq("id", id).select("id,status,answered_at,answer_note").single();
+  }).eq("id", id).select("id,status,answered_at,conclusion_type,answer_note").single();
   if (error) return fail(error, "Could not archive answered prayer");
   return data;
 }

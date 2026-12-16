@@ -18,6 +18,7 @@ create table if not exists public.prayers (
     shared_with_email text,
     shared_with_user_ids uuid[] not null default '{}',
     category_name text not null default 'General' check (length(btrim(category_name)) between 1 and 60),
+    category_names text[] not null default array['General']::text[],
     title text not null check (length(btrim(title)) between 1 and 160),
     details text not null default '' check (length(details) <= 8000),
     scripture_ref text check (scripture_ref is null or length(scripture_ref) <= 100),
@@ -27,7 +28,9 @@ create table if not exists public.prayers (
     updates jsonb not null default '[]'::jsonb check (jsonb_typeof(updates) = 'array'),
     status text not null default 'active' check (status in ('active', 'answered')),
     answered_at date,
+    conclusion_type text check (conclusion_type is null or length(conclusion_type) <= 160),
     answer_note text check (answer_note is null or length(answer_note) <= 4000),
+    related_prayer_id uuid references public.prayers (id) on delete set null,
     created_at timestamptz not null default now(),
     check (
         shared_with_email is null
@@ -39,7 +42,15 @@ create table if not exists public.prayers (
 );
 
 alter table public.prayers
-    add column if not exists shared_with_user_ids uuid[] not null default '{}';
+    add column if not exists shared_with_user_ids uuid[] not null default '{}',
+    add column if not exists category_names text[] not null default array['General']::text[],
+    add column if not exists conclusion_type text check (conclusion_type is null or length(conclusion_type) <= 160),
+    add column if not exists related_prayer_id uuid references public.prayers (id) on delete set null;
+
+update public.prayers
+set category_names = array[category_name]
+where cardinality(category_names) = 0
+   or (category_names = array['General']::text[] and category_name <> 'General');
 
 create index if not exists prayers_user_status_idx
     on public.prayers (user_id, status, created_at desc);
@@ -186,9 +197,24 @@ begin
     if not found then
         raise exception 'Prayer category not found or you do not have permission to edit it.';
     end if;
-    update public.prayers
-    set category_name = btrim(p_name)
-    where user_id = (select auth.uid()) and category_name = selected_category.name;
+    update public.prayers as prayer
+    set category_name = case
+            when prayer.category_name = selected_category.name then btrim(p_name)
+            else prayer.category_name
+        end,
+        category_names = (
+            select coalesce(array_agg(distinct names.category_name order by names.category_name), array['General']::text[])
+            from unnest(array_replace(
+                coalesce(prayer.category_names, array[prayer.category_name]),
+                selected_category.name,
+                btrim(p_name)
+            )) as names(category_name)
+        )
+    where prayer.user_id = (select auth.uid())
+      and (
+          prayer.category_name = selected_category.name
+          or selected_category.name = any(coalesce(prayer.category_names, array[prayer.category_name]))
+      );
     update public.prayer_categories
     set name = btrim(p_name)
     where id = selected_category.id
@@ -213,9 +239,29 @@ begin
     if not found then
         raise exception 'Prayer category not found or you do not have permission to delete it.';
     end if;
-    update public.prayers
-    set category_name = 'General'
-    where user_id = (select auth.uid()) and category_name = selected_category.name;
+    update public.prayers as prayer
+    set category_names = (
+            select coalesce(array_agg(distinct names.category_name order by names.category_name), array['General']::text[])
+            from unnest(array_remove(
+                coalesce(prayer.category_names, array[prayer.category_name]),
+                selected_category.name
+            )) as names(category_name)
+        ),
+        category_name = case
+            when prayer.category_name = selected_category.name then coalesce((
+                select min(names.category_name)
+                from unnest(array_remove(
+                    coalesce(prayer.category_names, array[prayer.category_name]),
+                    selected_category.name
+                )) as names(category_name)
+            ), 'General')
+            else prayer.category_name
+        end
+    where prayer.user_id = (select auth.uid())
+      and (
+          prayer.category_name = selected_category.name
+          or selected_category.name = any(coalesce(prayer.category_names, array[prayer.category_name]))
+      );
     delete from public.prayer_categories where id = selected_category.id;
     return selected_category.id;
 end;
@@ -248,5 +294,103 @@ revoke all on function public.delete_prayer_category(uuid) from public, anon;
 grant execute on function public.mark_prayer_prayed(uuid) to authenticated;
 grant execute on function public.rename_prayer_category(uuid, text) to authenticated;
 grant execute on function public.delete_prayer_category(uuid) to authenticated;
+
+create or replace function public.conclude_prayer_with_related(
+    p_prayer_id uuid,
+    p_answered_at date,
+    p_conclusion_type text,
+    p_answer_note text,
+    p_related_title text,
+    p_related_details text
+)
+returns table (archived_prayer_id uuid, related_prayer_id uuid)
+language plpgsql
+security invoker
+set search_path = public, auth, pg_temp
+as $$
+declare
+    original_prayer public.prayers%rowtype;
+    created_prayer_id uuid;
+    copied_shared_user_ids uuid[];
+    copied_shared_email text;
+begin
+    if p_answered_at is null then
+        raise exception 'Choose a valid date answered.';
+    end if;
+    if length(btrim(coalesce(p_conclusion_type, ''))) > 160 then
+        raise exception 'Conclusion must be 160 characters or fewer.';
+    end if;
+    if length(btrim(coalesce(p_answer_note, ''))) > 4000 then
+        raise exception 'Answer note must be 4,000 characters or fewer.';
+    end if;
+    if length(btrim(coalesce(p_related_title, ''))) not between 1 and 160 then
+        raise exception 'Enter a related prayer title between 1 and 160 characters.';
+    end if;
+    if length(coalesce(p_related_details, '')) > 8000 then
+        raise exception 'Related prayer notes must be 8,000 characters or fewer.';
+    end if;
+
+    select prayer.* into original_prayer
+    from public.prayers as prayer
+    where prayer.id = p_prayer_id
+    for update;
+    if not found then
+        raise exception 'Prayer not found or you do not have permission to update it.';
+    end if;
+    if original_prayer.status <> 'active' then
+        raise exception 'This prayer is already archived.';
+    end if;
+
+    copied_shared_user_ids := array_remove(
+        coalesce(original_prayer.shared_with_user_ids, '{}'::uuid[]),
+        (select auth.uid())
+    );
+    if original_prayer.user_id = (select auth.uid()) then
+        copied_shared_email := nullif(btrim(original_prayer.shared_with_email), '');
+        if lower(copied_shared_email) = lower((select auth.jwt() ->> 'email')) then
+            copied_shared_email := null;
+        end if;
+    elsif coalesce(btrim(original_prayer.owner_email), '') ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$' then
+        copied_shared_email := lower(btrim(original_prayer.owner_email));
+    elsif not (original_prayer.user_id = any(copied_shared_user_ids)) then
+        copied_shared_user_ids := array_append(copied_shared_user_ids, original_prayer.user_id);
+    end if;
+
+    update public.prayers
+    set status = 'answered',
+        answered_at = p_answered_at,
+        conclusion_type = nullif(btrim(coalesce(p_conclusion_type, '')), ''),
+        answer_note = nullif(btrim(coalesce(p_answer_note, '')), '')
+    where id = original_prayer.id;
+
+    insert into public.prayers (
+        user_id,
+        owner_email,
+        category_name,
+        category_names,
+        title,
+        details,
+        related_prayer_id,
+        shared_with_email,
+        shared_with_user_ids
+    ) values (
+        (select auth.uid()),
+        nullif((select auth.jwt() ->> 'email'), ''),
+        original_prayer.category_name,
+        coalesce(original_prayer.category_names, array[original_prayer.category_name]),
+        btrim(p_related_title),
+        coalesce(p_related_details, ''),
+        original_prayer.id,
+        copied_shared_email,
+        copied_shared_user_ids
+    )
+    returning id into created_prayer_id;
+
+    return query select original_prayer.id, created_prayer_id;
+end;
+$$;
+
+revoke all on function public.conclude_prayer_with_related(uuid, date, text, text, text, text) from public, anon;
+grant execute on function public.conclude_prayer_with_related(uuid, date, text, text, text, text) to authenticated;
 
 commit;

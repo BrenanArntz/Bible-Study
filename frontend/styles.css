@@ -265,14 +265,32 @@ code { color: var(--accent); font-size: .95em; }
 .continue-plan-form { padding: 22px; display: grid; gap: 14px; }
 .continue-plan-form h3 { margin: 0; font-size: 17px; font-family: Georgia, ui-serif, serif; color: var(--text); }
 .continue-plan-form label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
-.continue-plan-form input[type="date"] { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: #131923; color: var(--text); font-size: 12px; }
-.continue-plan-form input[type="date"]:focus { border-color: rgba(201, 168, 117, .65); outline: none; }
+.continue-plan-form input[type="date"], .prayer-answered-dialog .prayer-conclusion-picker input, .prayer-related-fields input[type="text"] { width: 100%; min-height: 42px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: #131923; color: var(--text); font-size: 14px; }
+.continue-plan-form input[type="date"]:focus, .prayer-answered-dialog .prayer-conclusion-picker input:focus, .prayer-related-fields input[type="text"]:focus { border-color: rgba(201, 168, 117, .65); outline: none; }
+.prayer-conclusion-picker { position: relative; }
+.prayer-conclusion-options:not([hidden]) { position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; left: 0; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); box-shadow: 0 8px 20px rgba(0, 0, 0, .35); }
+.prayer-conclusion-option { display: block; width: 100%; min-height: 40px; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); text-align: left; font-size: 14px; }
+.prayer-conclusion-option:last-child { border-bottom: 0; }
+.prayer-conclusion-option:hover, .prayer-conclusion-option:focus { background: var(--accent-soft); outline: none; }
+.prayer-related-toggle { display: flex !important; align-items: center; gap: 8px; }
+.prayer-related-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.prayer-related-fields { display: grid; gap: 10px; }
+.prayer-related-fields > p { margin: 0; }
+.prayer-related-link { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
+.prayer-related-link button { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
 .continue-plan-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
 /* --- Prayer requests, sharing, and answer archive --- */
 .prayer-form-panel, .prayer-categories-panel { margin-bottom: 16px; }
 .prayer-form-panel .panel-heading, .prayer-categories-panel .panel-heading { margin-bottom: 15px; }
 .prayer-form, .prayer-category-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .prayer-form > label, .prayer-category-form > label { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: 11px; }
+.prayer-category-selection { grid-column: 1 / -1; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.prayer-category-selection legend { padding: 0 5px; color: var(--muted); font-size: 11px; }
+.prayer-category-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 7px; }
+.prayer-category-option { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px; background: rgba(19, 25, 35, .7); color: var(--text); cursor: pointer; font-size: 11px; }
+.prayer-category-option input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
+.prayer-category-selection > .button { margin-top: 9px; }
+.prayer-category-selection > label { display: grid; gap: 6px; margin-top: 9px; color: var(--muted); font-size: 11px; }
 .prayer-share-users-field { display: grid; grid-column: 1 / -1; gap: 7px; color: var(--muted); font-size: 11px; }
 .prayer-share-user-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
 .prayer-share-user-option { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px; background: rgba(19, 25, 35, .7); color: var(--text); cursor: pointer; }
@@ -327,6 +345,8 @@ code { color: var(--accent); font-size: .95em; }
 .prayer-archive > summary::before { content: "+"; color: var(--accent); }
 .prayer-archive[open] > summary::before { content: "−"; }
 .prayer-archive-count { margin-left: auto; color: var(--muted); font-size: 10px; font-weight: 400; }
+.prayer-archive-filter { display: grid; max-width: 320px; gap: 5px; margin-top: 14px; color: var(--muted); font-size: 10px; }
+.prayer-archive-filter select { width: 100%; min-height: 42px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: #131923; color: var(--text); font-size: 14px; }
 .prayer-archive-list { margin-top: 14px; }
 .prayer-archive-card { background: linear-gradient(145deg, rgba(129, 182, 155, .06), var(--surface)); }
 .prayer-passage-preview { margin: 0 0 16px; }
