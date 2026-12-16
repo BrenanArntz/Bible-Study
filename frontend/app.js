@@ -2937,13 +2937,14 @@ async function toggleBookReadingCompletion(itemId, date) {
 
 async function readAheadBookPlan(plan, nextItem, button) {
   const reference = formatSelectedChapters(nextItem.chapter_selections);
-  if (!window.confirm(`Read ${reference} now and shift the remaining schedule forward?`)) return;
+  const readDate = dateKeyInNewYork();
+  if (!window.confirm(`Read ${reference} today (${formatDate(readDate)}) and shift the remaining schedule forward?`)) return;
   button.disabled = true;
   try {
     const result = await requestJson(`/api/book-reading-plans/${plan.id}/read-ahead`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date: getSelectedScheduleDate() }),
+      body: JSON.stringify({ date: readDate }),
     });
     await Promise.all([
       loadBookReadingPlans(),

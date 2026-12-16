@@ -1556,6 +1556,10 @@ async function readAheadBookReadingPlan(id, payload = {}) {
   const reference = formatChapterSelections(nextItem.chapter_selections);
   const completion = await toggleBookReading(nextItem.id, date);
   if (!completion.completed) throw new Error("This reading item is no longer pending.");
+  const { error: moveError } = await supabase.from("study_reading_plan_items")
+    .update({ scheduled_date: date })
+    .eq("id", nextItem.id);
+  if (moveError) return fail(moveError, "Could not move the read-ahead chapter to the selected reading date");
 
   const { count, error: remainingError } = await supabase.from("study_reading_plan_items")
     .select("id", { count: "exact", head: true })
